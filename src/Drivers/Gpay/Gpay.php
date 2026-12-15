@@ -1,0 +1,108 @@
+<?php
+
+namespace Sudip\PaymentGateway\Drivers\Gpay;
+
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+use Sudip\PaymentGateway\Drivers\Driver;
+
+/**
+ * Gpay. An order is known by its number and its date, so the payment's
+ * created_at must be the same for every call. One refund per payment; the
+ * refund needs an id. The callback and the IPN are only a hint: callback()
+ * and ipn() ask the status like verify() (the Driver defaults).
+ */
+class Gpay extends Driver
+{
+    use GpayTrait;
+
+    protected string $gateway = 'gpay';
+
+    public function pay(array $credentials, array $payment): array
+    {
+        $data = $this->call($credentials, '/opp/Ecommerce/CreateOrder.djson', [
+            'merchantId' => $credentials['merchant_id'],
+            'counterNo' => $credentials['counter_no'],
+            'orderAmt' => $this->amount($payment['amount']),
+            'orderNo' => $payment['id'],
+            'orderDate' => $this->date($payment),
+            'orderTime' => now('Asia/Dhaka')->format('His'),
+            'goodsName' => 'Payment',
+            'goodsDesc' => $payment['description'] ?? 'Payment '.$payment['id'],
+            // The order can be paid for 20 minutes.
+            'validUnit' => '00',
+            'validNum' => '20',
+            'succNotifyUrl' => $payment['callback_url'],
+            'failNotifyUrl' => $payment['callback_url'],
+            'cancelNotifyUrl' => $payment['callback_url'],
+            'bnkNotifyUrl' => $payment['ipn_url'] ?? null,
+        ]);
+
+        return [
+            'success' => $this->ok($data) && filled($data['pagReturnUrl'] ?? null),
+            'message' => $data['rspMessage'] ?? null,
+            'url' => $data['pagReturnUrl'] ?? null,
+            'gateway_id' => $data['tradeNo'] ?? null,
+            'response' => $data,
+        ];
+    }
+
+    public function verify(array $credentials, array $payment): array
+    {
+        $data = $this->call($credentials, '/opp/Ecommerce/QryPaymentSts.djson', [
+            'merchantId' => $credentials['merchant_id'],
+            'orderNo' => $payment['id'],
+            'orderDate' => $this->date($payment),
+        ]);
+
+        return [
+            'status' => ! $this->ok($data) ? 'pending' : match ($data['payStatus'] ?? null) {
+                'S' => 'paid',
+                'F' => 'failed',
+                'C' => 'cancelled',
+                default => 'pending',
+            },
+            'message' => $data['rspMessage'] ?? null,
+            'id' => $data['orderNo'] ?? null,
+            'gateway_id' => $data['tradeNo'] ?? null,
+            'amount' => $data['orderAmt'] ?? null,
+            'response' => $data,
+        ];
+    }
+
+    public function refund(array $credentials, array $payment, array $refund): array
+    {
+        $order = [
+            'refundOrderNo' => $refund['id'] ?? throw new InvalidArgumentException('Gpay needs an id for the refund.'),
+            'refundOrderDate' => now('Asia/Dhaka')->format('Ymd'),
+        ];
+
+        $data = $this->call($credentials, '/opp/Ecommerce/RefundOrder.djson', $order + [
+            'merchantId' => $credentials['merchant_id'],
+            'originOrderNo' => $payment['id'],
+            'originOrderDate' => $this->date($payment),
+            'refundAmt' => $this->amount($refund['amount']),
+            'refundReason' => Str::limit($refund['reason'] ?? 'Refund', 125),
+        ]);
+
+        $status = $this->ok($data) ? ($data['refundStatus'] ?? null) : null;
+
+        // Still processing: ask once more.
+        if ($status === 'P') {
+            $asked = $this->call($credentials, '/opp/Ecommerce/QryRefundSts.djson', $order);
+            $status = $this->ok($asked) ? ($asked['refundStatus'] ?? $status) : $status;
+        }
+
+        return [
+            'status' => match ($status) {
+                'S' => 'refunded',
+                'P' => 'pending',
+                default => 'failed',
+            },
+            'message' => $data['rspMessage'] ?? null,
+            'gateway_id' => $data['tradeNo'] ?? null,
+            'amount' => $refund['amount'],
+            'response' => $data,
+        ];
+    }
+}

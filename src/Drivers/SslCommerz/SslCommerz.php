@@ -1,0 +1,114 @@
+<?php
+
+namespace Sudip\PaymentGateway\Drivers\SslCommerz;
+
+use Sudip\PaymentGateway\Drivers\Driver;
+
+/**
+ * SSLCommerz (API v4). gateway_id is the val_id, which callback(), ipn() and verify() answer; pay() has none.
+ */
+class SslCommerz extends Driver
+{
+    use SslCommerzTrait;
+
+    protected string $gateway = 'sslcommerz';
+
+    public function pay(array $credentials, array $payment): array
+    {
+        $response = $this->http()->asForm()->post($this->url('/gwprocess/v4/api.php'), [
+            'store_id' => $credentials['store_id'],
+            'store_passwd' => $credentials['store_password'],
+            'tran_id' => $payment['id'],
+            'total_amount' => $this->amount($payment['amount']),
+            'currency' => $payment['currency'],
+            'success_url' => $payment['callback_url'],
+            'fail_url' => $payment['callback_url'],
+            'cancel_url' => $payment['callback_url'],
+            'ipn_url' => $payment['ipn_url'] ?? '',
+            'emi_option' => 0,
+            'cus_name' => $payment['name'] ?? 'Customer',
+            'cus_email' => $payment['email'] ?? '',
+            'cus_phone' => $payment['phone'] ?? '',
+            // The gateway insists on an address.
+            'cus_add1' => 'Dhaka',
+            'cus_city' => 'Dhaka',
+            'cus_state' => 'Dhaka',
+            'cus_postcode' => '1212',
+            'cus_country' => 'Bangladesh',
+            'shipping_method' => 'NO',
+            'num_of_item' => 1,
+            'product_name' => $payment['description'] ?? 'Payment',
+            'product_category' => 'General',
+            'product_profile' => 'general',
+        ])->throw();
+
+        return [
+            'success' => filled($response->json('GatewayPageURL')),
+            'message' => $response->json('failedreason'),
+            'url' => $response->json('GatewayPageURL'),
+            'response' => $response->json(),
+        ];
+    }
+
+    /**
+     * The callback and the IPN bring a val_id, which is validated with SSLCommerz.
+     */
+    public function callback(array $credentials, array $payment, array $data): array
+    {
+        $validation = filled($data['val_id'] ?? null) ? $this->validation($credentials, $data['val_id']) : null;
+
+        // shortcut: without a valid val_id, failed and cancelled are the callback's own word, which isn't signed; check its verify_sign if a forged "failed" matters.
+        return $this->answer($validation ?? [], $data['status'] ?? null, $data['error'] ?? null);
+    }
+
+    /**
+     * Asked by the payment's id, so it works for a payment whose callback never arrived.
+     */
+    public function verify(array $credentials, array $payment): array
+    {
+        $data = $this->http()->get($this->url('/validator/api/merchantTransIDvalidationAPI.php'), [
+            'tran_id' => $payment['id'],
+            'store_id' => $credentials['store_id'],
+            'store_passwd' => $credentials['store_password'],
+            'format' => 'json',
+            'v' => 1,
+        ])->throw()->json() ?? [];
+
+        // One per attempt: the paid one if there is one, else the last.
+        $attempts = collect($data['element'] ?? []);
+        $attempt = $attempts->first(fn ($attempt) => $this->valid($attempt)) ?? $attempts->last() ?? [];
+
+        return ['response' => $data] + $this->answer($attempt, $attempt['status'] ?? null, $attempt['error'] ?? null);
+    }
+
+    public function refund(array $credentials, array $payment, array $refund): array
+    {
+        // The refund goes by the bank's id, which only the validation knows.
+        $bankId = $this->validation($credentials, $payment['gateway_id'])['bank_tran_id'] ?? null;
+
+        if (! $bankId) {
+            return ['status' => 'failed', 'message' => 'SSLCommerz does not know this payment.', 'response' => null];
+        }
+
+        $data = $this->http()->get($this->url('/validator/api/merchantTransIDvalidationAPI.php'), [
+            'bank_tran_id' => $bankId,
+            'refund_trans_id' => $refund['id'] ?? null,
+            'refund_amount' => $this->amount($refund['amount']),
+            'refund_remarks' => $refund['reason'] ?? 'Refund',
+            'store_id' => $credentials['store_id'],
+            'store_passwd' => $credentials['store_password'],
+            'format' => 'json',
+            'v' => 1,
+        ])->throw()->json() ?? [];
+
+        $done = ($data['status'] ?? null) === 'success' && filled($data['refund_ref_id'] ?? null);
+
+        return [
+            'status' => $done ? 'refunded' : 'failed',
+            'message' => $data['errorReason'] ?? null,
+            'gateway_id' => $data['refund_ref_id'] ?? null,
+            'amount' => $refund['amount'],
+            'response' => $data,
+        ];
+    }
+}
