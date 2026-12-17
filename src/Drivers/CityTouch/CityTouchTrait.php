@@ -19,8 +19,8 @@ trait CityTouchTrait
             'status' => ($data['txnStatus'] ?? null) == '1' ? 'paid' : 'failed',
             'message' => null,
             // shortcut: if the answer doesn't name the payment, only the amount ties it to this one; always pass amount.
-            'id' => $data['merchanRefNo'] ?? null,
-            'gateway_id' => $data['transactionId'] ?? $token,
+            'transaction_id' => $data['merchanRefNo'] ?? null,
+            'pg_transaction_id' => $data['transactionId'] ?? $token,
             'amount' => $data['txnamount'] ?? null,
             'response' => $data,
         ];

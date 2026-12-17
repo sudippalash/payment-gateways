@@ -14,8 +14,8 @@ trait BkashTrait
      */
     protected function paymentId(array $payment, array $data = []): string
     {
-        return $payment['gateway_id'] ?? $data['paymentID']
-            ?? throw new InvalidArgumentException('bKash needs the gateway_id that pay() answered.');
+        return $payment['pg_transaction_id'] ?? $data['paymentID']
+            ?? throw new InvalidArgumentException('bKash needs the pg_transaction_id that pay() answered.');
     }
 
     protected function completed(?array $data): bool
@@ -36,8 +36,8 @@ trait BkashTrait
         return [
             'status' => $this->completed($data) ? 'paid' : 'pending',
             'message' => $data['statusMessage'] ?? null,
-            'id' => $data['merchantInvoiceNumber'] ?? null,
-            'gateway_id' => $paymentId,
+            'transaction_id' => $data['merchantInvoiceNumber'] ?? null,
+            'pg_transaction_id' => $paymentId,
             'amount' => $data['amount'] ?? null,
             'response' => $data,
         ];

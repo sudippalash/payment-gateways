@@ -10,7 +10,7 @@ use Sudip\PaymentGateway\Drivers\Driver;
 /**
  * BRAC Bank cards through CyberSource. The customer pays on Secure Acceptance
  * (a signed form, signed answer); checking later and refunding go through the
- * REST API. gateway_id is CyberSource's transaction id, which callback() and ipn() answer.
+ * REST API. pg_transaction_id is CyberSource's transaction id, which callback() and ipn() answer.
  */
 class Brac extends Driver
 {
@@ -23,11 +23,11 @@ class Brac extends Driver
         $fields = [
             'access_key' => $credentials['access_key'],
             'profile_id' => $credentials['profile_id'],
-            'transaction_uuid' => $payment['id'],
-            'auth_trans_ref_no' => $payment['id'],
+            'transaction_uuid' => $payment['transaction_id'],
+            'auth_trans_ref_no' => $payment['transaction_id'],
             'signed_date_time' => gmdate('Y-m-d\TH:i:s\Z'),
             'locale' => 'en',
-            'reference_number' => $payment['id'],
+            'reference_number' => $payment['transaction_id'],
             'amount' => $this->amount($payment['amount']),
             'currency' => $payment['currency'],
             'transaction_type' => 'sale',
@@ -77,8 +77,8 @@ class Brac extends Driver
         return [
             'status' => $paid ? 'paid' : ($decision === 'CANCEL' ? 'cancelled' : 'failed'),
             'message' => $signed['message'] ?? null,
-            'id' => $signed['req_transaction_uuid'] ?? null,
-            'gateway_id' => $signed['transaction_id'] ?? null,
+            'transaction_id' => $signed['req_transaction_uuid'] ?? null,
+            'pg_transaction_id' => $signed['transaction_id'] ?? null,
             'amount' => $signed['auth_amount'] ?? null,
             'response' => $data,
         ];
@@ -87,7 +87,7 @@ class Brac extends Driver
     public function verify(array $credentials, array $payment): array
     {
         // shortcut: asked by CyberSource's id, so a payment whose callback never arrived can't be checked; use its transaction search (POST /tss/v2/searches) when that is needed.
-        $id = $payment['gateway_id'] ?? throw new InvalidArgumentException('BRAC Bank needs the gateway_id that callback() answered.');
+        $id = $payment['pg_transaction_id'] ?? throw new InvalidArgumentException('BRAC Bank needs the pg_transaction_id that callback() answered.');
         $data = $this->api($credentials, 'get', "/tss/v2/transactions/{$id}");
 
         // An approved sale has reason code 100 and is PENDING until it is settled, then TRANSMITTED.
@@ -97,8 +97,8 @@ class Brac extends Driver
         return [
             'status' => $paid ? 'paid' : 'failed',
             'message' => null,
-            'id' => $data['clientReferenceInformation']['code'] ?? null,
-            'gateway_id' => $id,
+            'transaction_id' => $data['clientReferenceInformation']['code'] ?? null,
+            'pg_transaction_id' => $id,
             'amount' => $data['orderInformation']['amountDetails']['totalAmount'] ?? null,
             'response' => $data,
         ];
@@ -106,7 +106,7 @@ class Brac extends Driver
 
     public function refund(array $credentials, array $payment, array $refund): array
     {
-        $id = $payment['gateway_id'];
+        $id = $payment['pg_transaction_id'];
         $status = $this->api($credentials, 'get', "/tss/v2/transactions/{$id}")['applicationInformation']['status'] ?? null;
         $reference = ['clientReferenceInformation' => ['code' => $id]];
 
@@ -129,7 +129,7 @@ class Brac extends Driver
         return [
             'status' => $done ? 'refunded' : 'failed',
             'message' => $data['errorInformation']['message'] ?? null,
-            'gateway_id' => $data['id'] ?? null,
+            'pg_transaction_id' => $data['id'] ?? null,
             'amount' => $refund['amount'],
             'response' => $data,
         ];

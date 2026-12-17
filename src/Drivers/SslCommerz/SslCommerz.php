@@ -5,7 +5,7 @@ namespace Sudip\PaymentGateway\Drivers\SslCommerz;
 use Sudip\PaymentGateway\Drivers\Driver;
 
 /**
- * SSLCommerz (API v4). gateway_id is the val_id, which callback(), ipn() and verify() answer; pay() has none.
+ * SSLCommerz (API v4). pg_transaction_id is the val_id, which callback(), ipn() and verify() answer; pay() has none.
  */
 class SslCommerz extends Driver
 {
@@ -18,7 +18,7 @@ class SslCommerz extends Driver
         $response = $this->http()->asForm()->post($this->url('/gwprocess/v4/api.php'), [
             'store_id' => $credentials['store_id'],
             'store_passwd' => $credentials['store_password'],
-            'tran_id' => $payment['id'],
+            'tran_id' => $payment['transaction_id'],
             'total_amount' => $this->amount($payment['amount']),
             'currency' => $payment['currency'],
             'success_url' => $payment['callback_url'],
@@ -67,7 +67,7 @@ class SslCommerz extends Driver
     public function verify(array $credentials, array $payment): array
     {
         $data = $this->http()->get($this->url('/validator/api/merchantTransIDvalidationAPI.php'), [
-            'tran_id' => $payment['id'],
+            'tran_id' => $payment['transaction_id'],
             'store_id' => $credentials['store_id'],
             'store_passwd' => $credentials['store_password'],
             'format' => 'json',
@@ -84,7 +84,7 @@ class SslCommerz extends Driver
     public function refund(array $credentials, array $payment, array $refund): array
     {
         // The refund goes by the bank's id, which only the validation knows.
-        $bankId = $this->validation($credentials, $payment['gateway_id'])['bank_tran_id'] ?? null;
+        $bankId = $this->validation($credentials, $payment['pg_transaction_id'])['bank_tran_id'] ?? null;
 
         if (! $bankId) {
             return ['status' => 'failed', 'message' => 'SSLCommerz does not know this payment.', 'response' => null];
@@ -106,7 +106,7 @@ class SslCommerz extends Driver
         return [
             'status' => $done ? 'refunded' : 'failed',
             'message' => $data['errorReason'] ?? null,
-            'gateway_id' => $data['refund_ref_id'] ?? null,
+            'pg_transaction_id' => $data['refund_ref_id'] ?? null,
             'amount' => $refund['amount'],
             'response' => $data,
         ];

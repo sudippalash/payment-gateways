@@ -24,11 +24,11 @@ class Gpay extends Driver
             'merchantId' => $credentials['merchant_id'],
             'counterNo' => $credentials['counter_no'],
             'orderAmt' => $this->amount($payment['amount']),
-            'orderNo' => $payment['id'],
+            'orderNo' => $payment['transaction_id'],
             'orderDate' => $this->date($payment),
             'orderTime' => now('Asia/Dhaka')->format('His'),
             'goodsName' => 'Payment',
-            'goodsDesc' => $payment['description'] ?? 'Payment '.$payment['id'],
+            'goodsDesc' => $payment['description'] ?? 'Payment '.$payment['transaction_id'],
             // The order can be paid for 20 minutes.
             'validUnit' => '00',
             'validNum' => '20',
@@ -42,7 +42,7 @@ class Gpay extends Driver
             'success' => $this->ok($data) && filled($data['pagReturnUrl'] ?? null),
             'message' => $data['rspMessage'] ?? null,
             'url' => $data['pagReturnUrl'] ?? null,
-            'gateway_id' => $data['tradeNo'] ?? null,
+            'pg_transaction_id' => $data['tradeNo'] ?? null,
             'response' => $data,
         ];
     }
@@ -51,7 +51,7 @@ class Gpay extends Driver
     {
         $data = $this->call($credentials, '/opp/Ecommerce/QryPaymentSts.djson', [
             'merchantId' => $credentials['merchant_id'],
-            'orderNo' => $payment['id'],
+            'orderNo' => $payment['transaction_id'],
             'orderDate' => $this->date($payment),
         ]);
 
@@ -63,8 +63,8 @@ class Gpay extends Driver
                 default => 'pending',
             },
             'message' => $data['rspMessage'] ?? null,
-            'id' => $data['orderNo'] ?? null,
-            'gateway_id' => $data['tradeNo'] ?? null,
+            'transaction_id' => $data['orderNo'] ?? null,
+            'pg_transaction_id' => $data['tradeNo'] ?? null,
             'amount' => $data['orderAmt'] ?? null,
             'response' => $data,
         ];
@@ -79,7 +79,7 @@ class Gpay extends Driver
 
         $data = $this->call($credentials, '/opp/Ecommerce/RefundOrder.djson', $order + [
             'merchantId' => $credentials['merchant_id'],
-            'originOrderNo' => $payment['id'],
+            'originOrderNo' => $payment['transaction_id'],
             'originOrderDate' => $this->date($payment),
             'refundAmt' => $this->amount($refund['amount']),
             'refundReason' => Str::limit($refund['reason'] ?? 'Refund', 125),
@@ -100,7 +100,7 @@ class Gpay extends Driver
                 default => 'failed',
             },
             'message' => $data['rspMessage'] ?? null,
-            'gateway_id' => $data['tradeNo'] ?? null,
+            'pg_transaction_id' => $data['tradeNo'] ?? null,
             'amount' => $refund['amount'],
             'response' => $data,
         ];

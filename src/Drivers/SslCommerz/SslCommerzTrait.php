@@ -32,8 +32,8 @@ trait SslCommerzTrait
             return [
                 'status' => 'paid',
                 'message' => null,
-                'id' => $transaction['tran_id'] ?? null,
-                'gateway_id' => $transaction['val_id'] ?? null,
+                'transaction_id' => $transaction['tran_id'] ?? null,
+                'pg_transaction_id' => $transaction['val_id'] ?? null,
                 // "amount" is in BDT; currency_amount is in the currency that was asked.
                 'amount' => $transaction['currency_amount'] ?? $transaction['amount'] ?? null,
                 'response' => $transaction,

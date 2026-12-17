@@ -7,7 +7,7 @@ use Sudip\PaymentGateway\Drivers\Driver;
 
 /**
  * City Bank CityTouch. Whole amounts only; no IPN and no refund API.
- * gateway_id is the transactionId the callback brings.
+ * pg_transaction_id is the transactionId the callback brings.
  */
 class CityTouch extends Driver
 {
@@ -35,7 +35,7 @@ class CityTouch extends Driver
             'message' => null,
             'html' => $this->form($this->url('/CityBank/merchant/userlogin'), [
                 'transactionId' => $token['transactionId'],
-                'merchanRefNo' => $payment['id'],
+                'merchanRefNo' => $payment['transaction_id'],
                 'txnamount' => (string) (int) $payment['amount'],
                 'servicetype' => 'Topup',
                 'serviceid' => $payment['phone'] ?? '',
@@ -53,6 +53,6 @@ class CityTouch extends Driver
     public function verify(array $credentials, array $payment): array
     {
         // shortcut: CityTouch can only be asked by the id its callback brings, so a payment whose callback never arrived can't be checked.
-        return $this->validate($credentials, $payment['gateway_id'] ?? throw new InvalidArgumentException('CityTouch needs the gateway_id that callback() answered.'));
+        return $this->validate($credentials, $payment['pg_transaction_id'] ?? throw new InvalidArgumentException('CityTouch needs the pg_transaction_id that callback() answered.'));
     }
 }

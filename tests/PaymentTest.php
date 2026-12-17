@@ -12,7 +12,7 @@ const CITY = ['loginname' => 'login', 'login_password' => 'pass-word'];
 const GPAY = ['app_id' => 'app', 'app_key' => 'app-key', 'merchant_id' => 'merchant', 'counter_no' => '1'];
 const MTB = ['api_key' => 'api-key', 'userid' => 'user', 'password' => 'pass-word', 'mid' => 'mid'];
 
-const PAYMENT = ['id' => 'INV-1', 'amount' => 500, 'callback_url' => 'https://app.test/callback/INV-1'];
+const PAYMENT = ['transaction_id' => 'INV-1', 'amount' => 500, 'callback_url' => 'https://app.test/callback/INV-1'];
 
 /** A Secure Acceptance message signed the way CyberSource signs it. */
 function bracSigned(array $fields, string $secretKey = 'secret-key'): array
@@ -73,7 +73,7 @@ test('an SSLCommerz payment is started', function () {
 
     $result = Payment::pay('sslcommerz', SSL, PAYMENT);
 
-    expect($result)->toMatchArray(['success' => true, 'url' => 'https://securepay.sslcommerz.com/pay/1', 'html' => null, 'qr' => null, 'gateway_id' => null]);
+    expect($result)->toMatchArray(['success' => true, 'url' => 'https://securepay.sslcommerz.com/pay/1', 'html' => null, 'qr' => null, 'pg_transaction_id' => null]);
 
     Http::assertSent(fn (Request $request) => $request['store_id'] === 'store'
         && $request['store_passwd'] === 'secret/pass'
@@ -94,8 +94,8 @@ test('an SSLCommerz payment is verified with the val_id of the callback', functi
 
     $result = Payment::callback('sslcommerz', SSL, PAYMENT, ['status' => 'VALID', 'tran_id' => 'INV-1', 'val_id' => 'VAL1']);
 
-    expect($result)->toMatchArray(['success' => true, 'status' => 'paid', 'gateway_id' => 'VAL1', 'amount' => '500.00'])
-        ->and($result)->not->toHaveKey('id');
+    expect($result)->toMatchArray(['success' => true, 'status' => 'paid', 'pg_transaction_id' => 'VAL1', 'amount' => '500.00'])
+        ->and($result)->not->toHaveKey('transaction_id');
 
     Http::assertSent(fn (Request $request) => $request['val_id'] === 'VAL1' && $request['store_passwd'] === 'secret/pass');
 });
@@ -133,9 +133,9 @@ test('an SSLCommerz payment is refunded by its bank id', function () {
         '*/merchantTransIDvalidationAPI.php*' => Http::response(['status' => 'success', 'refund_ref_id' => 'REF1']),
     ]);
 
-    $result = Payment::refund('sslcommerz', SSL, ['gateway_id' => 'VAL1'] + PAYMENT, ['id' => 'RF-1', 'amount' => 100, 'reason' => 'Cancelled']);
+    $result = Payment::refund('sslcommerz', SSL, ['pg_transaction_id' => 'VAL1'] + PAYMENT, ['id' => 'RF-1', 'amount' => 100, 'reason' => 'Cancelled']);
 
-    expect($result)->toMatchArray(['success' => true, 'status' => 'refunded', 'gateway_id' => 'REF1']);
+    expect($result)->toMatchArray(['success' => true, 'status' => 'refunded', 'pg_transaction_id' => 'REF1']);
 
     Http::assertSent(fn (Request $request) => str_contains($request->url(), 'merchantTransIDvalidationAPI')
         && $request['bank_tran_id'] === 'BANK1' && $request['refund_amount'] === '100.00' && $request['refund_remarks'] === 'Cancelled');
@@ -152,7 +152,7 @@ test('a bKash payment is started with a token that is asked once', function () {
     $result = Payment::pay('bkash', BKASH, PAYMENT);
     Payment::pay('bkash', BKASH, PAYMENT);
 
-    expect($result)->toMatchArray(['success' => true, 'url' => 'https://pay.bka.sh/1', 'gateway_id' => 'PAY1']);
+    expect($result)->toMatchArray(['success' => true, 'url' => 'https://pay.bka.sh/1', 'pg_transaction_id' => 'PAY1']);
 
     Http::assertSentCount(3);
     Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/token/grant')
@@ -168,9 +168,9 @@ test('a bKash payment the customer approved is executed', function () {
         '*/execute' => Http::response(['paymentID' => 'PAY1', 'trxID' => 'TRX1', 'transactionStatus' => 'Completed', 'amount' => '500.00', 'merchantInvoiceNumber' => 'INV-1']),
     ]);
 
-    $result = Payment::callback('bkash', BKASH, ['gateway_id' => 'PAY1'] + PAYMENT, ['paymentID' => 'PAY1', 'status' => 'success']);
+    $result = Payment::callback('bkash', BKASH, ['pg_transaction_id' => 'PAY1'] + PAYMENT, ['paymentID' => 'PAY1', 'status' => 'success']);
 
-    expect($result)->toMatchArray(['success' => true, 'status' => 'paid', 'gateway_id' => 'PAY1', 'amount' => '500.00']);
+    expect($result)->toMatchArray(['success' => true, 'status' => 'paid', 'pg_transaction_id' => 'PAY1', 'amount' => '500.00']);
 });
 
 test('a bKash payment that was executed before is asked for its status', function () {
@@ -180,13 +180,13 @@ test('a bKash payment that was executed before is asked for its status', functio
         '*/payment/status' => Http::response(['trxID' => 'TRX1', 'transactionStatus' => 'Completed', 'amount' => '500.00', 'merchantInvoiceNumber' => 'INV-1']),
     ]);
 
-    expect(Payment::callback('bkash', BKASH, ['gateway_id' => 'PAY1'] + PAYMENT, ['status' => 'success'])['status'])->toBe('paid');
+    expect(Payment::callback('bkash', BKASH, ['pg_transaction_id' => 'PAY1'] + PAYMENT, ['status' => 'success'])['status'])->toBe('paid');
 });
 
 test('a bKash payment the customer cancelled is not executed', function () {
     Http::fake();
 
-    expect(Payment::callback('bkash', BKASH, ['gateway_id' => 'PAY1'] + PAYMENT, ['paymentID' => 'PAY1', 'status' => 'cancel']))
+    expect(Payment::callback('bkash', BKASH, ['pg_transaction_id' => 'PAY1'] + PAYMENT, ['paymentID' => 'PAY1', 'status' => 'cancel']))
         ->toMatchArray(['success' => false, 'status' => 'cancelled']);
 
     Http::assertNothingSent();
@@ -199,9 +199,9 @@ test('a bKash payment is refunded by its trxID', function () {
         '*/payment/refund' => Http::response(['refundTrxID' => 'REF1', 'transactionStatus' => 'Completed']),
     ]);
 
-    $result = Payment::refund('bkash', BKASH, ['gateway_id' => 'PAY1'] + PAYMENT, ['amount' => 100]);
+    $result = Payment::refund('bkash', BKASH, ['pg_transaction_id' => 'PAY1'] + PAYMENT, ['amount' => 100]);
 
-    expect($result)->toMatchArray(['success' => true, 'status' => 'refunded', 'gateway_id' => 'REF1']);
+    expect($result)->toMatchArray(['success' => true, 'status' => 'refunded', 'pg_transaction_id' => 'REF1']);
 
     Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/payment/refund')
         && $request['paymentID'] === 'PAY1' && $request['trxID'] === 'TRX1' && $request['amount'] === '100.00');
@@ -234,7 +234,7 @@ test('a BRAC Bank payment is a signed form', function () {
 test('a signed BRAC Bank callback is verified', function () {
     $callback = bracSigned(['decision' => 'ACCEPT', 'reason_code' => '100', 'auth_response' => '00', 'req_transaction_uuid' => 'INV-1', 'transaction_id' => 'CYB1', 'auth_amount' => '500.00']);
 
-    expect(Payment::callback('brac', BRAC, PAYMENT, $callback))->toMatchArray(['success' => true, 'status' => 'paid', 'gateway_id' => 'CYB1']);
+    expect(Payment::callback('brac', BRAC, PAYMENT, $callback))->toMatchArray(['success' => true, 'status' => 'paid', 'pg_transaction_id' => 'CYB1']);
 
     $cancel = bracSigned(['decision' => 'CANCEL', 'req_transaction_uuid' => 'INV-1']);
 
@@ -262,9 +262,9 @@ test('a BRAC Bank payment that is not settled is voided, a settled one refunded'
         '*/pts/v2/payments/CYB1/*' => Http::response(['id' => 'REF1', 'status' => $path === 'voids' ? 'VOIDED' : 'PENDING'], 201),
     ]);
 
-    $result = Payment::refund('brac', BRAC, ['gateway_id' => 'CYB1'] + PAYMENT, ['amount' => 500]);
+    $result = Payment::refund('brac', BRAC, ['pg_transaction_id' => 'CYB1'] + PAYMENT, ['amount' => 500]);
 
-    expect($result)->toMatchArray(['success' => true, 'status' => 'refunded', 'gateway_id' => 'REF1']);
+    expect($result)->toMatchArray(['success' => true, 'status' => 'refunded', 'pg_transaction_id' => 'REF1']);
 
     Http::assertSent(fn (Request $request) => str_ends_with($request->url(), "/pts/v2/payments/CYB1/{$path}")
         && $request->header('digest') === ['SHA-256='.base64_encode(hash('sha256', $request->body(), true))]
@@ -274,7 +274,7 @@ test('a BRAC Bank payment that is not settled is voided, a settled one refunded'
 test('a BRAC Bank payment that is not settled cannot be given back in part', function () {
     Http::fake(['*/tss/v2/transactions/CYB1' => Http::response(['applicationInformation' => ['status' => 'PENDING']])]);
 
-    expect(Payment::refund('brac', BRAC, ['gateway_id' => 'CYB1'] + PAYMENT, ['amount' => 100]))->toMatchArray(['success' => false, 'status' => 'failed']);
+    expect(Payment::refund('brac', BRAC, ['pg_transaction_id' => 'CYB1'] + PAYMENT, ['amount' => 100]))->toMatchArray(['success' => false, 'status' => 'failed']);
 
     Http::assertSentCount(1);
 });
@@ -305,11 +305,11 @@ test('a CityTouch payment is verified, and has no refund', function () {
     Http::fake(['*/validatetrn' => Http::response(['txnStatus' => '1', 'transactionId' => 'CITY1', 'txnamount' => '500'])]);
 
     expect(Payment::callback('citytouch', CITY, PAYMENT, ['transactionId' => 'CITY1', 'merchanRefNo' => 'INV-1', 'txnStatus' => '1']))
-        ->toMatchArray(['success' => true, 'status' => 'paid', 'gateway_id' => 'CITY1']);
+        ->toMatchArray(['success' => true, 'status' => 'paid', 'pg_transaction_id' => 'CITY1']);
 
     Http::assertSent(fn (Request $request) => $request['citySecureToken'] === 'CITY1' && $request['login_password'] === 'pass-word');
 
-    expect(Payment::refund('citytouch', CITY, ['gateway_id' => 'CITY1'] + PAYMENT, ['amount' => 500]))
+    expect(Payment::refund('citytouch', CITY, ['pg_transaction_id' => 'CITY1'] + PAYMENT, ['amount' => 500]))
         ->toMatchArray(['success' => false, 'status' => 'failed', 'message' => 'CityTouch has no refund API.']);
 });
 
@@ -321,7 +321,7 @@ test('a Gpay payment is started with a signed order', function () {
     // 2026-12-14 19:00 UTC is already the 15th in Dhaka.
     $result = Payment::pay('gpay', GPAY, ['created_at' => '2026-12-14 19:00:00', 'ipn_url' => 'https://app.test/ipn'] + PAYMENT);
 
-    expect($result)->toMatchArray(['success' => true, 'url' => 'https://pg.shamadhan.com.bd/pay/1', 'gateway_id' => 'TRADE1']);
+    expect($result)->toMatchArray(['success' => true, 'url' => 'https://pg.shamadhan.com.bd/pay/1', 'pg_transaction_id' => 'TRADE1']);
 
     Http::assertSent(function (Request $request) {
         $data = $request->data();
@@ -365,7 +365,7 @@ test('a Gpay refund that is still processing is asked once more', function () {
 
     $result = Payment::refund('gpay', GPAY, ['created_at' => '2026-12-15'] + PAYMENT, ['id' => 'RF-1', 'amount' => 100]);
 
-    expect($result)->toMatchArray(['success' => true, 'status' => 'refunded', 'gateway_id' => 'REF1']);
+    expect($result)->toMatchArray(['success' => true, 'status' => 'refunded', 'pg_transaction_id' => 'REF1']);
 
     Http::assertSent(fn (Request $request) => str_ends_with($request->url(), 'RefundOrder.djson')
         && $request['originOrderNo'] === 'INV-1' && $request['refundOrderNo'] === 'RF-1' && $request['refundAmt'] === '100.00');
@@ -378,7 +378,7 @@ test('an MTB QR payment answers the text of the QR code', function () {
 
     $result = Payment::pay('mtbqr', MTB, PAYMENT);
 
-    expect($result)->toMatchArray(['success' => true, 'qr' => '000201...', 'gateway_id' => 'TRAN1', 'url' => null]);
+    expect($result)->toMatchArray(['success' => true, 'qr' => '000201...', 'pg_transaction_id' => 'TRAN1', 'url' => null]);
 
     Http::assertSent(fn (Request $request) => $request->header('MTB-API-Key') === [base64_encode('api-key')]
         && $request['userid'] === base64_encode('user') && $request['password'] === base64_encode('pass-word')
@@ -390,10 +390,10 @@ test('an MTB QR payment is pending until the QR is paid, and has no refund', fun
         ->push(['RespCode' => '999', 'RespDesc' => 'QR code not found', 'Details' => ['qrStatus' => 'In Progress']])
         ->push(['RespCode' => '000', 'Details' => ['qrStatus' => 'Accepted', 'amount' => '500.00']])]);
 
-    $payment = ['gateway_id' => 'TRAN1'] + PAYMENT;
+    $payment = ['pg_transaction_id' => 'TRAN1'] + PAYMENT;
 
-    expect(Payment::verify('mtbqr', MTB, $payment))->toMatchArray(['success' => false, 'status' => 'pending', 'gateway_id' => 'TRAN1'])
-        ->and(Payment::verify('mtbqr', MTB, $payment))->toMatchArray(['success' => true, 'status' => 'paid', 'gateway_id' => 'TRAN1'])
+    expect(Payment::verify('mtbqr', MTB, $payment))->toMatchArray(['success' => false, 'status' => 'pending', 'pg_transaction_id' => 'TRAN1'])
+        ->and(Payment::verify('mtbqr', MTB, $payment))->toMatchArray(['success' => true, 'status' => 'paid', 'pg_transaction_id' => 'TRAN1'])
         ->and(Payment::refund('mtbqr', MTB, $payment, ['amount' => 500])['success'])->toBeFalse();
 
     Http::assertSent(fn (Request $request) => $request['checksum'] === sha1('tranId=TRAN1&userid='.base64_encode('user')));
@@ -405,11 +405,11 @@ test('every gateway answers every call with the same keys', function () {
     // No gateway answers anything useful here: the keys must be there all the same.
     Http::fake(['*' => Http::response([])]);
 
-    $payment = ['gateway_id' => 'GW1', 'created_at' => '2026-12-15', 'ipn_url' => 'https://app.test/ipn/INV-1', 'phone' => '01712345678'] + PAYMENT;
-    $status = ['success', 'message', 'status', 'gateway_id', 'amount', 'response'];
+    $payment = ['pg_transaction_id' => 'GW1', 'created_at' => '2026-12-15', 'ipn_url' => 'https://app.test/ipn/INV-1', 'phone' => '01712345678'] + PAYMENT;
+    $status = ['success', 'message', 'status', 'pg_transaction_id', 'amount', 'response'];
 
     foreach (['sslcommerz' => SSL, 'bkash' => BKASH, 'brac' => BRAC, 'citytouch' => CITY, 'gpay' => GPAY, 'mtbqr' => MTB] as $gateway => $credentials) {
-        expect(array_keys(Payment::pay($gateway, $credentials, $payment)))->toBe(['success', 'message', 'url', 'html', 'qr', 'gateway_id', 'response'])
+        expect(array_keys(Payment::pay($gateway, $credentials, $payment)))->toBe(['success', 'message', 'url', 'html', 'qr', 'pg_transaction_id', 'response'])
             ->and(array_keys(Payment::callback($gateway, $credentials, $payment, ['any' => 'thing'])))->toBe($status)
             ->and(array_keys(Payment::ipn($gateway, $credentials, $payment, ['any' => 'thing'])))->toBe($status)
             ->and(array_keys(Payment::verify($gateway, $credentials, $payment)))->toBe($status)
@@ -420,7 +420,7 @@ test('every gateway answers every call with the same keys', function () {
 test('an SSLCommerz payment whose callback never arrived is verified by its id', function (array $attempts, string $status, ?string $gatewayId) {
     Http::fake(['*/merchantTransIDvalidationAPI.php*' => Http::response(['APIConnect' => 'DONE', 'element' => $attempts])]);
 
-    expect(Payment::verify('sslcommerz', SSL, PAYMENT))->toMatchArray(['success' => $status === 'paid', 'status' => $status, 'gateway_id' => $gatewayId]);
+    expect(Payment::verify('sslcommerz', SSL, PAYMENT))->toMatchArray(['success' => $status === 'paid', 'status' => $status, 'pg_transaction_id' => $gatewayId]);
 
     Http::assertSent(fn (Request $request) => $request['tran_id'] === 'INV-1' && $request['store_passwd'] === 'secret/pass');
 })->with([
@@ -435,7 +435,7 @@ test('a bKash payment is verified by its status, without executing it', function
         '*/payment/status' => Http::response(['trxID' => 'TRX1', 'transactionStatus' => 'Completed', 'amount' => '500.00', 'merchantInvoiceNumber' => 'INV-1']),
     ]);
 
-    expect(Payment::verify('bkash', BKASH, ['gateway_id' => 'PAY1'] + PAYMENT))->toMatchArray(['success' => true, 'status' => 'paid']);
+    expect(Payment::verify('bkash', BKASH, ['pg_transaction_id' => 'PAY1'] + PAYMENT))->toMatchArray(['success' => true, 'status' => 'paid']);
 
     Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/execute'));
 });

@@ -5,7 +5,7 @@ namespace Sudip\PaymentGateway\Drivers\Bkash;
 use Sudip\PaymentGateway\Drivers\Driver;
 
 /**
- * bKash tokenized checkout (v1.2.0-beta). gateway_id is the paymentID pay() answers.
+ * bKash tokenized checkout (v1.2.0-beta). pg_transaction_id is the paymentID pay() answers.
  * It has no ipn_url: its webhook is set up with bKash, not per payment.
  */
 class Bkash extends Driver
@@ -23,14 +23,14 @@ class Bkash extends Driver
             'callbackURL' => $payment['callback_url'],
             'amount' => $this->amount($payment['amount']),
             'currency' => $payment['currency'],
-            'merchantInvoiceNumber' => $payment['id'],
+            'merchantInvoiceNumber' => $payment['transaction_id'],
         ])->throw()->json() ?? [];
 
         return [
             'success' => filled($data['bkashURL'] ?? null) && filled($data['paymentID'] ?? null),
             'message' => $data['statusMessage'] ?? null,
             'url' => $data['bkashURL'] ?? null,
-            'gateway_id' => $data['paymentID'] ?? null,
+            'pg_transaction_id' => $data['paymentID'] ?? null,
             'response' => $data,
         ];
     }
@@ -78,7 +78,7 @@ class Bkash extends Driver
         $data = $http->post($this->url('/payment/refund'), [
             'paymentID' => $paymentId,
             'trxID' => $paid['trxID'],
-            'sku' => $payment['id'] ?? $paymentId,
+            'sku' => $payment['transaction_id'] ?? $paymentId,
             'amount' => $this->amount($refund['amount']),
             'reason' => $refund['reason'] ?? 'Refund',
         ])->throw()->json() ?? [];
@@ -88,7 +88,7 @@ class Bkash extends Driver
         return [
             'status' => $done ? 'refunded' : 'failed',
             'message' => $data['statusMessage'] ?? null,
-            'gateway_id' => $data['refundTrxID'] ?? null,
+            'pg_transaction_id' => $data['refundTrxID'] ?? null,
             'amount' => $data['amount'] ?? $refund['amount'],
             'response' => $data,
         ];

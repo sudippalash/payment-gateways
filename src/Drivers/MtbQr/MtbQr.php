@@ -9,7 +9,7 @@ use Sudip\PaymentGateway\Drivers\Driver;
  * MTB Dynamic QR. There is no hosted page, no callback and no IPN from the
  * bank: pay() answers the text of a QR code to show, and the app asks
  * verify() until it is paid (callback() and ipn() do the same, the Driver
- * defaults). gateway_id is MTB's tranId. No refund API.
+ * defaults). pg_transaction_id is MTB's tranId. No refund API.
  */
 class MtbQr extends Driver
 {
@@ -23,9 +23,9 @@ class MtbQr extends Driver
 
         $data = $this->call($credentials, '/api/transaction/generateDynamicQr', [
             'mid' => $credentials['mid'],
-            'invoiceRef' => $payment['id'],
+            'invoiceRef' => $payment['transaction_id'],
             'amount' => $amount,
-            'checksum' => sha1("mid={$credentials['mid']}&invoiceRef={$payment['id']}&amount={$amount}"),
+            'checksum' => sha1("mid={$credentials['mid']}&invoiceRef={$payment['transaction_id']}&amount={$amount}"),
         ]);
 
         // Both come Base64 encoded.
@@ -36,14 +36,14 @@ class MtbQr extends Driver
             'success' => ($data['RespCode'] ?? null) === '000' && $tranId && $qr,
             'message' => $data['RespDesc'] ?? null,
             'qr' => $qr ?: null,
-            'gateway_id' => $tranId ?: null,
+            'pg_transaction_id' => $tranId ?: null,
             'response' => $data,
         ];
     }
 
     public function verify(array $credentials, array $payment): array
     {
-        $tranId = $payment['gateway_id'] ?? throw new InvalidArgumentException('MTB QR needs the gateway_id that pay() answered.');
+        $tranId = $payment['pg_transaction_id'] ?? throw new InvalidArgumentException('MTB QR needs the pg_transaction_id that pay() answered.');
 
         // userid goes into the checksum the way it is sent: Base64 encoded.
         $data = $this->call($credentials, '/api/transaction/dynamicQRStatus', [
@@ -55,8 +55,8 @@ class MtbQr extends Driver
         return [
             'status' => ($data['Details']['qrStatus'] ?? null) === 'Accepted' ? 'paid' : 'pending',
             'message' => $data['RespDesc'] ?? null,
-            'id' => $data['Details']['invoiceRef'] ?? null,
-            'gateway_id' => $tranId,
+            'transaction_id' => $data['Details']['invoiceRef'] ?? null,
+            'pg_transaction_id' => $tranId,
             'amount' => $data['Details']['amount'] ?? null,
             'response' => $data,
         ];

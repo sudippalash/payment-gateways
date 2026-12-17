@@ -59,11 +59,11 @@ Every call takes the same three things, for every gateway.
 
 | Key            | Used by      | Value                                                                                         |
 | -------------- | ------------ | --------------------------------------------------------------------------------------------- |
-| `id`           | every call   | Your unique id for the payment (the tran id). Required.                                       |
+| `transaction_id` | every call | Your unique id for the payment, which the gateway is given (the tran id). Required. |
 | `amount`       | every call   | The amount. Required.                                                                         |
 | `currency`     | every call   | Optional, `BDT` when left out.                                                                |
 | `created_at`   | every call   | When the payment was made (a date string or Carbon). Required.                                |
-| `gateway_id`   | after `pay()`| The `gateway_id` that `pay()` or `callback()` answered, once you have one.                    |
+| `pg_transaction_id`   | after `pay()`| The `pg_transaction_id` that `pay()` or `callback()` answered, once you have one.                    |
 | `callback_url` | `pay()`      | Where the gateway sends the customer back. Required.                                          |
 | `ipn_url`      | `pay()`      | Where the gateway notifies your server. Optional.                                             |
 | `name`, `email`, `phone`, `description` | `pay()` | The customer and what is paid for. Optional.                              |
@@ -91,7 +91,7 @@ Every call answers an array with the same keys for every gateway. A key a gatewa
 | `url`        | Redirect the customer there.                                                    |
 | `html`       | Or show this page: it posts the customer to the gateway.                        |
 | `qr`         | Or draw this text as a QR code, and ask `verify()` until it is paid.            |
-| `gateway_id` | The gateway's id for the payment, when it has one already. Store it.            |
+| `pg_transaction_id` | The gateway's id for the payment, when it has one already. Store it.            |
 | `response`   | The gateway's own answer as an array.                                           |
 
 Exactly one of `url`, `html` and `qr` is set on success; that is how the gateways differ, and one `match` handles all of them (see below).
@@ -103,7 +103,7 @@ Exactly one of `url`, `html` and `qr` is set on success; that is how the gateway
 | `success`    | `true` only when `status` is `paid`.                                            |
 | `message`    | The gateway's message, or why it isn't paid.                                    |
 | `status`     | `paid`, `pending`, `failed` or `cancelled`.                                     |
-| `gateway_id` | The gateway's id for the payment. Store it: `verify()` and `refund()` need it.  |
+| `pg_transaction_id` | The gateway's id for the payment. Store it: `verify()` and `refund()` need it.  |
 | `amount`     | The amount the gateway took.                                                    |
 | `response`   | The gateway's own answer as an array.                                           |
 
@@ -114,7 +114,7 @@ Exactly one of `url`, `html` and `qr` is set on success; that is how the gateway
 | `failed`    | The gateway refused it, or took another amount than `amount`.                    |
 | `cancelled` | The customer cancelled.                                                          |
 
-A payment the gateway confirms for another `id` or another `amount` than yours is never `paid`.
+A payment the gateway confirms for another `transaction_id` or another `amount` than yours is never `paid`.
 
 **`refund()`**
 
@@ -123,7 +123,7 @@ A payment the gateway confirms for another `id` or another `amount` than yours i
 | `success`    | `true` only when `status` is `refunded`.                                        |
 | `message`    | The gateway's message, or why it wasn't refunded.                               |
 | `status`     | `refunded`, `pending` (the gateway is still at it) or `failed`.                 |
-| `gateway_id` | The gateway's id for the refund.                                                |
+| `pg_transaction_id` | The gateway's id for the refund.                                                |
 | `amount`     | The amount given back.                                                          |
 | `response`   | The gateway's own answer as an array.                                           |
 
@@ -144,10 +144,10 @@ The same `$payment` for every call:
 private function payment(Order $order): array
 {
     return [
-        'id' => $order->number,
+        'transaction_id' => $order->number,
         'amount' => $order->amount,
         'created_at' => $order->created_at,
-        'gateway_id' => $order->gateway_id,
+        'pg_transaction_id' => $order->pg_transaction_id,
         'callback_url' => route('payment.callback', $order),
         'ipn_url' => route('payment.ipn', $order),
         'name' => $order->name, 'email' => $order->email, 'phone' => $order->phone,
@@ -164,7 +164,7 @@ if (! $result['success']) {
     return back()->withErrors($result['message']);
 }
 
-$order->update(['gateway_id' => $result['gateway_id']]);
+$order->update(['pg_transaction_id' => $result['pg_transaction_id']]);
 
 return match (true) {
     isset($result['url']) => redirect()->away($result['url']),
@@ -207,14 +207,14 @@ The callback and the IPN can both arrive, in any order, so don't act on `paid` t
 private function save(Order $order, array $result): void
 {
     if ($order->status !== 'paid') {
-        $order->update(['status' => $result['status'], 'gateway_id' => $result['gateway_id'] ?? $order->gateway_id]);
+        $order->update(['status' => $result['status'], 'pg_transaction_id' => $result['pg_transaction_id'] ?? $order->pg_transaction_id]);
     }
 }
 ```
 
 ### 4. Verify: sync a payment
 
-When a payment is still pending on your side (the callback never arrived, the customer closed the browser), ask the gateway for its status by your id, e.g. from a scheduled command or a "check status" button:
+When a payment is still pending on your side (the callback never arrived, the customer closed the browser), ask the gateway for its status by your `transaction_id`, e.g. from a scheduled command or a "check status" button:
 
 ```php
 $result = Payment::verify($order->gateway, $credentials, $this->payment($order));
@@ -238,11 +238,11 @@ The package doesn't know what you refunded before: check that yourself.
 
 What each gateway does behind the same calls:
 
-- **SSLCommerz**: `gateway_id` is the `val_id`, known from `callback()` on. `verify()` asks by your `id`, so it works without a `gateway_id`.
-- **bKash**: `gateway_id` is the `paymentID` from `pay()`. `callback()` executes the payment when the customer approved it. No `ipn_url`: its webhook is set up with bKash. The token is kept in your cache for 55 minutes.
-- **BRAC Bank**: `pay()` makes no call, it signs a form. `callback()` and `ipn()` check CyberSource's signature. `verify()` needs the `gateway_id` from `callback()`. A payment that isn't settled yet is voided, which is all or nothing; a settled one is refunded.
-- **CityTouch**: whole amounts only. No IPN, no refund API. `verify()` needs the `gateway_id` from `callback()`.
-- **Gpay**: knows an order by your `id` and the date of `created_at`. `callback()` and `ipn()` ask the status like `verify()`. One refund per payment.
+- **SSLCommerz**: `pg_transaction_id` is the `val_id`, known from `callback()` on. `verify()` asks by your `transaction_id`, so it works without a `pg_transaction_id`.
+- **bKash**: `pg_transaction_id` is the `paymentID` from `pay()`. `callback()` executes the payment when the customer approved it. No `ipn_url`: its webhook is set up with bKash. The token is kept in your cache for 55 minutes.
+- **BRAC Bank**: `pay()` makes no call, it signs a form. `callback()` and `ipn()` check CyberSource's signature. `verify()` needs the `pg_transaction_id` from `callback()`. A payment that isn't settled yet is voided, which is all or nothing; a settled one is refunded.
+- **CityTouch**: whole amounts only. No IPN, no refund API. `verify()` needs the `pg_transaction_id` from `callback()`.
+- **Gpay**: knows an order by your `transaction_id` and the date of `created_at`. `callback()` and `ipn()` ask the status like `verify()`. One refund per payment.
 - **MTB QR**: no hosted page, no callback, no IPN. Draw `qr` as a QR code and poll `verify()` until it is `paid`. No refund API.
 
 ## Building a settings form

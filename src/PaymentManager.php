@@ -13,10 +13,10 @@ use Throwable;
  * The request and the answer are the same for every gateway.
  *
  * Request: $credentials (the gateway's fields in the config) and $payment:
- * - id: the app's unique id for the payment (the "tran id").
+ * - transaction_id: the app's unique id for the payment, which the gateway is given (the "tran id").
  * - amount, currency (BDT when left out).
  * - created_at: when the payment was made.
- * - gateway_id: the id pay() or callback() answered, once there is one.
+ * - pg_transaction_id: the id pay() or callback() answered, once there is one.
  * - callback_url, ipn_url, name, email, phone, description: for pay().
  *
  * Answer: always the same keys (null when a gateway has nothing for one),
@@ -54,10 +54,10 @@ class PaymentManager
      *
      * On success one of url (send the customer there), html (show this page;
      * it posts the customer to the gateway) or qr (show this text as a QR
-     * code, then ask verify() until it is paid) is set. gateway_id is the
+     * code, then ask verify() until it is paid) is set. pg_transaction_id is the
      * gateway's id for the payment when it has one already: keep it.
      *
-     * @return array{success: bool, message: string, url: ?string, html: ?string, qr: ?string, gateway_id: ?string, response: ?array}
+     * @return array{success: bool, message: string, url: ?string, html: ?string, qr: ?string, pg_transaction_id: ?string, response: ?array}
      *
      * @throws InvalidArgumentException for a gateway that isn't in the config.
      */
@@ -68,7 +68,7 @@ class PaymentManager
         return $this->call(
             $gateway,
             $credentials,
-            ['url' => null, 'html' => null, 'qr' => null, 'gateway_id' => null],
+            ['url' => null, 'html' => null, 'qr' => null, 'pg_transaction_id' => null],
             fn (PaymentInterface $driver) => $driver->pay($credentials, $payment)
         );
     }
@@ -76,7 +76,7 @@ class PaymentManager
     /**
      * The gateway sent the customer back to callback_url: $data is what it sent.
      *
-     * @return array{success: bool, status: 'paid'|'pending'|'failed'|'cancelled', message: string, gateway_id: ?string, amount: mixed, response: ?array}
+     * @return array{success: bool, status: 'paid'|'pending'|'failed'|'cancelled', message: string, pg_transaction_id: ?string, amount: mixed, response: ?array}
      *
      * @throws InvalidArgumentException for a gateway that isn't in the config.
      */
@@ -88,7 +88,7 @@ class PaymentManager
     /**
      * The gateway notified the server at ipn_url: $data is what it sent.
      *
-     * @return array{success: bool, status: 'paid'|'pending'|'failed'|'cancelled', message: string, gateway_id: ?string, amount: mixed, response: ?array}
+     * @return array{success: bool, status: 'paid'|'pending'|'failed'|'cancelled', message: string, pg_transaction_id: ?string, amount: mixed, response: ?array}
      *
      * @throws InvalidArgumentException for a gateway that isn't in the config.
      */
@@ -100,7 +100,7 @@ class PaymentManager
     /**
      * Ask the gateway for the status of a payment, e.g. to sync one whose callback never arrived.
      *
-     * @return array{success: bool, status: 'paid'|'pending'|'failed'|'cancelled', message: string, gateway_id: ?string, amount: mixed, response: ?array}
+     * @return array{success: bool, status: 'paid'|'pending'|'failed'|'cancelled', message: string, pg_transaction_id: ?string, amount: mixed, response: ?array}
      *
      * @throws InvalidArgumentException for a gateway that isn't in the config.
      */
@@ -113,10 +113,10 @@ class PaymentManager
      * Give money back.
      *
      * status is refunded, pending (the gateway is still at it) or failed;
-     * success is true only for refunded. gateway_id is the gateway's id for the refund.
+     * success is true only for refunded. pg_transaction_id is the gateway's id for the refund.
      *
      * @param  array{id?: string, amount: float|string, reason?: string}  $refund
-     * @return array{success: bool, status: 'refunded'|'pending'|'failed', message: string, gateway_id: ?string, amount: mixed, response: ?array}
+     * @return array{success: bool, status: 'refunded'|'pending'|'failed', message: string, pg_transaction_id: ?string, amount: mixed, response: ?array}
      *
      * @throws InvalidArgumentException for a gateway that isn't in the config.
      */
@@ -124,7 +124,7 @@ class PaymentManager
     {
         $payment += ['currency' => 'BDT'];
 
-        return $this->call($gateway, $credentials, ['status' => 'failed', 'gateway_id' => null, 'amount' => null], function (PaymentInterface $driver) use ($credentials, $payment, $refund) {
+        return $this->call($gateway, $credentials, ['status' => 'failed', 'pg_transaction_id' => null, 'amount' => null], function (PaymentInterface $driver) use ($credentials, $payment, $refund) {
             $result = $driver->refund($credentials, $payment, $refund);
 
             return ['success' => $result['status'] === 'refunded'] + $result;
@@ -137,20 +137,20 @@ class PaymentManager
      * status is paid, pending (not paid yet, or the gateway couldn't be asked:
      * ask again), failed or cancelled; success is true only for paid. A payment
      * the gateway answers for another id or another amount than $payment's is
-     * not paid. gateway_id is the id to keep for verify() and refund().
+     * not paid. pg_transaction_id is the id to keep for verify() and refund().
      */
     private function status(string $gateway, array $credentials, array $payment, Closure $ask): array
     {
-        $defaults = ['status' => 'pending', 'gateway_id' => $payment['gateway_id'] ?? null, 'amount' => null];
+        $defaults = ['status' => 'pending', 'pg_transaction_id' => $payment['pg_transaction_id'] ?? null, 'amount' => null];
 
         return $this->call($gateway, $credentials, $defaults, function (PaymentInterface $driver) use ($payment, $ask) {
             $result = $ask($driver);
-            $id = $result['id'] ?? null;
-            unset($result['id']);
+            $id = $result['transaction_id'] ?? null;
+            unset($result['transaction_id']);
 
-            if ($result['status'] === 'paid' && isset($id, $payment['id']) && (string) $id !== (string) $payment['id']) {
+            if ($result['status'] === 'paid' && isset($id, $payment['transaction_id']) && (string) $id !== (string) $payment['transaction_id']) {
                 // Someone else's paid payment, sent to this one's callback.
-                $result = ['status' => 'pending', 'message' => "The gateway answered for payment {$id}, not {$payment['id']}."] + $result;
+                $result = ['status' => 'pending', 'message' => "The gateway answered for payment {$id}, not {$payment['transaction_id']}."] + $result;
             }
 
             if ($result['status'] === 'paid' && isset($result['amount'], $payment['amount']) && abs((float) $result['amount'] - (float) $payment['amount']) >= 0.01) {
