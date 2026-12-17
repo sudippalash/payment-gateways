@@ -72,16 +72,13 @@ You can build one `$payment` array with all the keys and pass it to every call: 
 | `$payment` key      | Required | Value                                                           |
 | ------------------- | -------- | --------------------------------------------------------------- |
 | `transaction_id`    | yes      | The same id `pay()` was given.                                  |
-| `amount`            | yes      | The amount, to check the gateway took the same.                 |
 | `pg_transaction_id` | no       | The `pg_transaction_id` that `pay()` answered, if there was one. |
-| `created_at`        | no       | When the payment was made. Today when left out; Gpay needs the real date for a payment of another day. |
 
 ### `verify($gateway, $credentials, $payment)`
 
 | `$payment` key      | Required | Value                                                           |
 | ------------------- | -------- | --------------------------------------------------------------- |
 | `transaction_id`    | yes      | The same id `pay()` was given.                                  |
-| `amount`            | yes      | The amount, to check the gateway took the same.                 |
 | `pg_transaction_id` | bKash, BRAC Bank, CityTouch, MTB QR | The `pg_transaction_id` that `pay()` or `callback()` answered. These gateways can only be asked by their own id. |
 | `created_at`        | no       | When the payment was made. Today when left out; Gpay needs the real date for a payment of another day. |
 
@@ -127,17 +124,17 @@ Exactly one of `url`, `html` and `qr` is set on success; that is how the gateway
 | `message`    | The gateway's message, or why it isn't paid.                                    |
 | `status`     | `paid`, `pending`, `failed` or `cancelled`.                                     |
 | `pg_transaction_id` | The gateway's id for the payment. Store it: `verify()` and `refund()` need it.  |
-| `amount`     | The amount the gateway took.                                                    |
+| `amount`     | The amount the gateway took. Compare it with your own amount before you deliver. |
 | `response`   | The gateway's own answer as an array.                                           |
 
 | `status`    | Meaning                                                                          |
 | ----------- | -------------------------------------------------------------------------------- |
 | `paid`      | The gateway confirms the payment.                                                |
 | `pending`   | Not paid yet, or the gateway couldn't be asked. Ask again with `verify()`.       |
-| `failed`    | The gateway refused it, or took another amount than `amount`.                    |
+| `failed`    | The gateway refused it.                                                          |
 | `cancelled` | The customer cancelled.                                                          |
 
-A payment the gateway confirms for another `transaction_id` or another `amount` than yours is never `paid`.
+A payment the gateway confirms for another `transaction_id` than yours is never `paid`. The package does not check the amount: compare the answer's `amount` with your own.
 
 **`refund()`**
 

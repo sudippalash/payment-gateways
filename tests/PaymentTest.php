@@ -100,7 +100,7 @@ test('an SSLCommerz payment is verified with the val_id of the callback', functi
     Http::assertSent(fn (Request $request) => $request['val_id'] === 'VAL1' && $request['store_passwd'] === 'secret/pass');
 });
 
-test('a payment paid for another id or another amount is not paid', function (array $answer, string $status) {
+test('a payment paid for another id is not paid', function (array $answer, string $status) {
     Http::fake(['*' => Http::response(['status' => 'VALID', 'val_id' => 'VAL1'] + $answer)]);
 
     $result = Payment::callback('sslcommerz', SSL, PAYMENT, ['status' => 'VALID', 'val_id' => 'VAL1']);
@@ -108,7 +108,6 @@ test('a payment paid for another id or another amount is not paid', function (ar
     expect($result['success'])->toBeFalse()->and($result['status'])->toBe($status);
 })->with([
     'another payment' => [['tran_id' => 'INV-2', 'currency_amount' => '500.00'], 'pending'],
-    'another amount' => [['tran_id' => 'INV-1', 'currency_amount' => '5.00'], 'failed'],
 ]);
 
 test('an SSLCommerz callback without a valid payment is failed, cancelled or pending', function (array $callback, string $status) {

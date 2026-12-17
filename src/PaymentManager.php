@@ -136,8 +136,8 @@ class PaymentManager
      *
      * status is paid, pending (not paid yet, or the gateway couldn't be asked:
      * ask again), failed or cancelled; success is true only for paid. A payment
-     * the gateway answers for another id or another amount than $payment's is
-     * not paid. pg_transaction_id is the id to keep for verify() and refund().
+     * the gateway answers for another transaction_id than $payment's is
+     * not paid. amount is what the gateway took: the app compares it with its own.
      */
     private function status(string $gateway, array $credentials, array $payment, Closure $ask): array
     {
@@ -151,10 +151,6 @@ class PaymentManager
             if ($result['status'] === 'paid' && isset($id, $payment['transaction_id']) && (string) $id !== (string) $payment['transaction_id']) {
                 // Someone else's paid payment, sent to this one's callback.
                 $result = ['status' => 'pending', 'message' => "The gateway answered for payment {$id}, not {$payment['transaction_id']}."] + $result;
-            }
-
-            if ($result['status'] === 'paid' && isset($result['amount'], $payment['amount']) && abs((float) $result['amount'] - (float) $payment['amount']) >= 0.01) {
-                $result = ['status' => 'failed', 'message' => "The gateway took {$result['amount']}, not {$payment['amount']}."] + $result;
             }
 
             return ['success' => $result['status'] === 'paid'] + $result;

@@ -37,7 +37,7 @@ interface PaymentInterface
     /**
      * The gateway sent the customer back to callback_url with $data.
      *
-     * @return array{status: 'paid'|'pending'|'failed'|'cancelled', message: ?string, transaction_id?: ?string, pg_transaction_id?: ?string, amount?: mixed, response: ?array} transaction_id and amount are what the gateway answered for; the manager compares them with $payment.
+     * @return array{status: 'paid'|'pending'|'failed'|'cancelled', message: ?string, transaction_id?: ?string, pg_transaction_id?: ?string, amount?: mixed, response: ?array} transaction_id and amount are what the gateway answered for; the manager compares the transaction_id with $payment's.
      */
     public function callback(array $credentials, array $payment, array $data): array;
 
