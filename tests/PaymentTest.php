@@ -348,13 +348,14 @@ test('a Gpay payment is verified by its status', function (array $answer, string
     [['rspCode' => '100001', 'payStatus' => 'S'], 'pending'],
 ]);
 
-test('Gpay needs the created_at of the payment', function () {
+test('Gpay takes today in Dhaka when the payment has no created_at', function () {
     Http::fake();
+    // 19:00 UTC is already the 16th in Dhaka.
+    $this->travelTo('2026-12-15 19:00:00');
 
-    expect(Payment::verify('gpay', GPAY, PAYMENT))->toMatchArray(['success' => false, 'status' => 'pending'])
-        ->and(Payment::verify('gpay', GPAY, PAYMENT)['message'])->toContain('created_at');
+    Payment::verify('gpay', GPAY, PAYMENT);
 
-    Http::assertNothingSent();
+    Http::assertSent(fn (Request $request) => $request['orderDate'] === '20261216');
 });
 
 test('a Gpay refund that is still processing is asked once more', function () {

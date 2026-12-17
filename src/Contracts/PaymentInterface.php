@@ -16,7 +16,7 @@ namespace Sudip\PaymentGateway\Contracts;
  * $payment: what the app knows about the payment:
  * - transaction_id: the app's unique id for the payment, which the gateway is given (the "tran id").
  * - amount, currency (BDT when left out).
- * - created_at: when the payment was made.
+ * - created_at: when the payment was made, optional (today when left out).
  * - pg_transaction_id: the id pay() or callback() answered, once there is one.
  * - callback_url: where the gateway sends the customer back (pay).
  * - ipn_url: where the gateway notifies the server, optional (pay).

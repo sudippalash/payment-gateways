@@ -59,10 +59,10 @@ You can build one `$payment` array with all the keys and pass it to every call: 
 | ---------------- | -------- | ------------------------------------------------------------------ |
 | `transaction_id` | yes      | Your unique id for the payment, which the gateway is given.        |
 | `amount`         | yes      | The amount.                                                        |
-| `callback_url`   | yes      | Where the gateway sends the customer back.                         |
-| `created_at`     | Gpay     | When the payment was made (a date string or Carbon).               |
 | `currency`       | no       | `BDT` when left out.                                               |
+| `callback_url`   | yes      | Where the gateway sends the customer back.                         |
 | `ipn_url`        | no       | Where the gateway notifies your server.                            |
+| `created_at`     | no       | When the payment was made (a date string or Carbon). Today when left out. |
 | `name`, `email`, `phone`, `description` | no | The customer and what is paid for.                |
 
 ### `callback($gateway, $credentials, $payment, $data)` and `ipn(...)`
@@ -74,7 +74,7 @@ You can build one `$payment` array with all the keys and pass it to every call: 
 | `transaction_id`    | yes      | The same id `pay()` was given.                                  |
 | `amount`            | yes      | The amount, to check the gateway took the same.                 |
 | `pg_transaction_id` | no       | The `pg_transaction_id` that `pay()` answered, if there was one. |
-| `created_at`        | Gpay     | The same date `pay()` was given.                                |
+| `created_at`        | no       | When the payment was made. Today when left out; Gpay needs the real date for a payment of another day. |
 
 ### `verify($gateway, $credentials, $payment)`
 
@@ -83,7 +83,7 @@ You can build one `$payment` array with all the keys and pass it to every call: 
 | `transaction_id`    | yes      | The same id `pay()` was given.                                  |
 | `amount`            | yes      | The amount, to check the gateway took the same.                 |
 | `pg_transaction_id` | bKash, BRAC Bank, CityTouch, MTB QR | The `pg_transaction_id` that `pay()` or `callback()` answered. These gateways can only be asked by their own id. |
-| `created_at`        | Gpay     | The same date `pay()` was given.                                |
+| `created_at`        | no       | When the payment was made. Today when left out; Gpay needs the real date for a payment of another day. |
 
 ### `refund($gateway, $credentials, $payment, $refund)`
 
@@ -92,7 +92,7 @@ You can build one `$payment` array with all the keys and pass it to every call: 
 | `transaction_id`    | yes      | The same id `pay()` was given.                                  |
 | `pg_transaction_id` | all but Gpay | The `pg_transaction_id` that `pay()`, `callback()` or `verify()` answered. |
 | `amount`            | yes      | The amount that was paid.                                       |
-| `created_at`        | Gpay     | The same date `pay()` was given.                                |
+| `created_at`        | no       | When the payment was made. Today when left out; Gpay needs the real date for a payment of another day. |
 | `currency`          | no       | `BDT` when left out.                                            |
 
 | `$refund` key | Required | Value                                  |
@@ -265,7 +265,7 @@ What each gateway does behind the same calls:
 - **bKash**: `pg_transaction_id` is the `paymentID` from `pay()`. `callback()` executes the payment when the customer approved it. No `ipn_url`: its webhook is set up with bKash. The token is kept in your cache for 55 minutes.
 - **BRAC Bank**: `pay()` makes no call, it signs a form. `callback()` and `ipn()` check CyberSource's signature. `verify()` needs the `pg_transaction_id` from `callback()`. A payment that isn't settled yet is voided, which is all or nothing; a settled one is refunded.
 - **CityTouch**: whole amounts only. No IPN, no refund API. `verify()` needs the `pg_transaction_id` from `callback()`.
-- **Gpay**: knows an order by your `transaction_id` and the date of `created_at`. `callback()` and `ipn()` ask the status like `verify()`. One refund per payment.
+- **Gpay**: knows an order by your `transaction_id` and the date of `created_at` (today when left out), so pass it for a payment of another day. `callback()` and `ipn()` ask the status like `verify()`. One refund per payment.
 - **MTB QR**: no hosted page, no callback, no IPN. Draw `qr` as a QR code and poll `verify()` until it is `paid`. No refund API.
 
 ## Building a settings form

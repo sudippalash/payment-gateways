@@ -4,18 +4,15 @@ namespace Sudip\PaymentGateway\Drivers\Gpay;
 
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
-use InvalidArgumentException;
 
 trait GpayTrait
 {
     /**
-     * The order date of a payment. Gpay's dates are in Bangladesh time.
+     * The order date of a payment: its created_at, or today. Gpay's dates are in Bangladesh time.
      */
     protected function date(array $payment): string
     {
-        $at = $payment['created_at'] ?? throw new InvalidArgumentException('Gpay needs the created_at of the payment.');
-
-        return Carbon::parse($at)->timezone('Asia/Dhaka')->format('Ymd');
+        return Carbon::parse($payment['created_at'] ?? null)->timezone('Asia/Dhaka')->format('Ymd');
     }
 
     /**

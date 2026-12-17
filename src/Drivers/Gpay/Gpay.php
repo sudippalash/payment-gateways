@@ -7,8 +7,8 @@ use InvalidArgumentException;
 use Sudip\PaymentGateway\Drivers\Driver;
 
 /**
- * Gpay. An order is known by its number and its date, so the payment's
- * created_at must be the same for every call. One refund per payment; the
+ * Gpay. An order is known by its number and its date, so pass the payment's
+ * created_at to every call (today is taken without one). One refund per payment; the
  * refund needs an id. The callback and the IPN are only a hint: callback()
  * and ipn() ask the status like verify() (the Driver defaults).
  */
