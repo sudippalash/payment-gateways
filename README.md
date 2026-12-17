@@ -49,34 +49,57 @@ Payment::refund($gateway, $credentials, $payment, $refund);  // give money back
 
 ## Request
 
-Every call takes the same three things, for every gateway.
+Every call takes `$gateway` (the key from the table above) and `$credentials` (the gateway's credentials from the table above, e.g. `['store_id' => '...', 'store_password' => '...']`). The rest is listed per call below, and is the same for every gateway.
 
-**`$gateway`**: the key from the table above.
+You can build one `$payment` array with all the keys and pass it to every call: a call ignores the keys it doesn't use.
 
-**`$credentials`**: the gateway's credentials from the table above, e.g. `['store_id' => '...', 'store_password' => '...']`.
+### `pay($gateway, $credentials, $payment)`
 
-**`$payment`**: what your app knows about the payment. Pass the same array to every call:
+| `$payment` key   | Required | Value                                                              |
+| ---------------- | -------- | ------------------------------------------------------------------ |
+| `transaction_id` | yes      | Your unique id for the payment, which the gateway is given.        |
+| `amount`         | yes      | The amount.                                                        |
+| `callback_url`   | yes      | Where the gateway sends the customer back.                         |
+| `created_at`     | Gpay     | When the payment was made (a date string or Carbon).               |
+| `currency`       | no       | `BDT` when left out.                                               |
+| `ipn_url`        | no       | Where the gateway notifies your server.                            |
+| `name`, `email`, `phone`, `description` | no | The customer and what is paid for.                |
 
-| Key            | Used by      | Value                                                                                         |
-| -------------- | ------------ | --------------------------------------------------------------------------------------------- |
-| `transaction_id` | every call | Your unique id for the payment, which the gateway is given (the tran id). Required. |
-| `amount`       | every call   | The amount. Required.                                                                         |
-| `currency`     | every call   | Optional, `BDT` when left out.                                                                |
-| `created_at`   | every call   | When the payment was made (a date string or Carbon). Required.                                |
-| `pg_transaction_id`   | after `pay()`| The `pg_transaction_id` that `pay()` or `callback()` answered, once you have one.                    |
-| `callback_url` | `pay()`      | Where the gateway sends the customer back. Required.                                          |
-| `ipn_url`      | `pay()`      | Where the gateway notifies your server. Optional.                                             |
-| `name`, `email`, `phone`, `description` | `pay()` | The customer and what is paid for. Optional.                              |
+### `callback($gateway, $credentials, $payment, $data)` and `ipn(...)`
 
-`callback()` and `ipn()` also take **`$data`**: what the gateway sent, i.e. `$request->all()`.
+`$data` is what the gateway sent, i.e. `$request->all()`.
 
-`refund()` also takes **`$refund`**:
+| `$payment` key      | Required | Value                                                           |
+| ------------------- | -------- | --------------------------------------------------------------- |
+| `transaction_id`    | yes      | The same id `pay()` was given.                                  |
+| `amount`            | yes      | The amount, to check the gateway took the same.                 |
+| `pg_transaction_id` | no       | The `pg_transaction_id` that `pay()` answered, if there was one. |
+| `created_at`        | Gpay     | The same date `pay()` was given.                                |
 
-| Key      | Value                                   |
-| -------- | --------------------------------------- |
-| `id`     | Your unique id for the refund. Required. |
-| `amount` | The amount to give back. Required.      |
-| `reason` | Optional.                               |
+### `verify($gateway, $credentials, $payment)`
+
+| `$payment` key      | Required | Value                                                           |
+| ------------------- | -------- | --------------------------------------------------------------- |
+| `transaction_id`    | yes      | The same id `pay()` was given.                                  |
+| `amount`            | yes      | The amount, to check the gateway took the same.                 |
+| `pg_transaction_id` | bKash, BRAC Bank, CityTouch, MTB QR | The `pg_transaction_id` that `pay()` or `callback()` answered. These gateways can only be asked by their own id. |
+| `created_at`        | Gpay     | The same date `pay()` was given.                                |
+
+### `refund($gateway, $credentials, $payment, $refund)`
+
+| `$payment` key      | Required | Value                                                           |
+| ------------------- | -------- | --------------------------------------------------------------- |
+| `transaction_id`    | yes      | The same id `pay()` was given.                                  |
+| `pg_transaction_id` | all but Gpay | The `pg_transaction_id` that `pay()`, `callback()` or `verify()` answered. |
+| `amount`            | yes      | The amount that was paid.                                       |
+| `created_at`        | Gpay     | The same date `pay()` was given.                                |
+| `currency`          | no       | `BDT` when left out.                                            |
+
+| `$refund` key | Required | Value                                  |
+| ------------- | -------- | -------------------------------------- |
+| `id`          | yes      | Your unique id for the refund.         |
+| `amount`      | yes      | The amount to give back.               |
+| `reason`      | no       | Why it is given back.                  |
 
 ## Response
 
