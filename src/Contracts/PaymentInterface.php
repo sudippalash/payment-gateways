@@ -61,4 +61,15 @@ interface PaymentInterface
      * @return array{status: 'refunded'|'pending'|'failed', message: ?string, pg_transaction_id?: ?string, amount?: mixed, response: ?array} pg_transaction_id is the gateway's id for the refund.
      */
     public function refund(array $credentials, array $refundData): array;
+
+    /**
+     * Ask the gateway for the status of a refund that refund() made.
+     *
+     * $refundData: pg_transaction_id (the payment's), refund_id, refund_pg_transaction_id
+     * (the pg_transaction_id refund() answered) and refund_created_at (when the refund was made).
+     *
+     * @param  array{pg_transaction_id?: string, refund_id?: string, refund_pg_transaction_id?: string, refund_created_at?: mixed}  $refundData
+     * @return array{status: 'refunded'|'pending'|'failed', message: ?string, pg_transaction_id?: ?string, amount?: mixed, response: ?array} Answers like refund().
+     */
+    public function verifyRefund(array $credentials, array $refundData): array;
 }

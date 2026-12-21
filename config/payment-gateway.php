@@ -12,9 +12,9 @@ use Sudip\PaymentGateway\Drivers\SslCommerz\SslCommerz;
 | Payment Gateways
 |--------------------------------------------------------------------------
 |
-| The credentials are not kept here: the app passes them to Payment::pay(),
-| callback(), verify() and refund(), so they can live wherever the app keeps
-| them (database, .env, ...).
+| The credentials are not kept here: the app passes them to every call
+| (Payment::pay(), verify(), refund(), ...), so they can live wherever the
+| app keeps them (database, .env, ...).
 |
 | driver: the class that talks to the gateway (implements PaymentInterface).
 | url / sandbox_url: the gateway's live and test address.

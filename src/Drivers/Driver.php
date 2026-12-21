@@ -8,7 +8,7 @@ use Sudip\PaymentGateway\Contracts\PaymentInterface;
 
 /**
  * What the drivers share. Each gateway has a folder: the driver holds the
- * five calls of PaymentInterface, its trait holds how the gateway is spoken to.
+ * six calls of PaymentInterface, its trait holds how the gateway is spoken to.
  */
 abstract class Driver implements PaymentInterface
 {
@@ -37,6 +37,19 @@ abstract class Driver implements PaymentInterface
      * For the gateways without a refund API.
      */
     public function refund(array $credentials, array $refundData): array
+    {
+        return $this->noRefund();
+    }
+
+    /**
+     * For the gateways without a refund API. A driver that has refund() has this too.
+     */
+    public function verifyRefund(array $credentials, array $refundData): array
+    {
+        return $this->noRefund();
+    }
+
+    protected function noRefund(): array
     {
         return [
             'status' => 'failed',

@@ -93,4 +93,31 @@ class Bkash extends Driver
             'response' => $data,
         ];
     }
+
+    public function verifyRefund(array $credentials, array $refundData): array
+    {
+        $paymentId = $this->paymentId($refundData);
+        $http = $this->authorised($credentials);
+        $paid = $this->status($http, $paymentId);
+
+        if (! $this->completed($paid)) {
+            return ['status' => 'failed', 'message' => 'bKash has no completed payment for this refund.', 'response' => $paid];
+        }
+
+        // The refund call without an amount is bKash's refund status query: nothing is given back.
+        $data = $http->post($this->url('/payment/refund'), [
+            'paymentID' => $paymentId,
+            'trxID' => $paid['trxID'],
+        ])->throw()->json() ?? [];
+
+        $done = ($data['transactionStatus'] ?? null) === 'Completed' && filled($data['refundTrxID'] ?? null);
+
+        return [
+            'status' => $done ? 'refunded' : 'failed',
+            'message' => $data['statusMessage'] ?? $data['errorMessage'] ?? null,
+            'pg_transaction_id' => $data['refundTrxID'] ?? null,
+            'amount' => $data['amount'] ?? null,
+            'response' => $data,
+        ];
+    }
 }

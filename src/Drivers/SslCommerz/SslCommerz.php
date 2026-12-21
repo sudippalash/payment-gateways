@@ -2,6 +2,7 @@
 
 namespace Sudip\PaymentGateway\Drivers\SslCommerz;
 
+use InvalidArgumentException;
 use Sudip\PaymentGateway\Drivers\Driver;
 
 /**
@@ -108,6 +109,30 @@ class SslCommerz extends Driver
             'message' => $data['errorReason'] ?? null,
             'pg_transaction_id' => $data['refund_ref_id'] ?? null,
             'amount' => $refundData['refund_amount'],
+            'response' => $data,
+        ];
+    }
+
+    public function verifyRefund(array $credentials, array $refundData): array
+    {
+        $refundId = $refundData['refund_pg_transaction_id']
+            ?? throw new InvalidArgumentException('SSLCommerz needs the refund_pg_transaction_id that refund() answered.');
+
+        $data = $this->http()->get($this->url('/validator/api/merchantTransIDvalidationAPI.php'), [
+            'refund_ref_id' => $refundId,
+            'store_id' => $credentials['store_id'],
+            'store_passwd' => $credentials['store_password'],
+            'format' => 'json',
+        ])->throw()->json() ?? [];
+
+        return [
+            'status' => match ($data['status'] ?? null) {
+                'refunded' => 'refunded',
+                'processing' => 'pending',
+                default => 'failed',
+            },
+            'message' => $data['errorReason'] ?? null,
+            'pg_transaction_id' => $data['refund_ref_id'] ?? $refundId,
             'response' => $data,
         ];
     }

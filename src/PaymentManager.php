@@ -133,6 +133,29 @@ class PaymentManager
     }
 
     /**
+     * Ask the gateway for the status of a refund, e.g. one refund() answered pending for.
+     *
+     * status is refunded, pending (the gateway is still at it, or couldn't be
+     * asked: ask again) or failed; success is true only for refunded.
+     * pg_transaction_id is the gateway's id for the refund.
+     *
+     * @param  array{pg_transaction_id?: string, refund_id?: string, refund_pg_transaction_id?: string, refund_created_at?: mixed}  $refundData
+     * @return array{success: bool, status: 'refunded'|'pending'|'failed', message: string, pg_transaction_id: ?string, amount: mixed, response: ?array}
+     *
+     * @throws InvalidArgumentException for a gateway that isn't in the config.
+     */
+    public function verifyRefund(string $gateway, array $credentials, array $refundData): array
+    {
+        $defaults = ['status' => 'pending', 'pg_transaction_id' => $refundData['refund_pg_transaction_id'] ?? null, 'amount' => null];
+
+        return $this->call($gateway, $credentials, $defaults, function (PaymentInterface $driver) use ($credentials, $refundData) {
+            $result = $driver->verifyRefund($credentials, $refundData);
+
+            return ['success' => $result['status'] === 'refunded'] + $result;
+        });
+    }
+
+    /**
      * The answer of callback(), ipn() and verify().
      *
      * status is paid, pending (not paid yet, or the gateway couldn't be asked:

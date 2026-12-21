@@ -105,4 +105,25 @@ class Gpay extends Driver
             'response' => $data,
         ];
     }
+
+    public function verifyRefund(array $credentials, array $refundData): array
+    {
+        // A refund is known by its number and the day it was made, like an order.
+        $data = $this->call($credentials, '/opp/Ecommerce/QryRefundSts.djson', [
+            'refundOrderNo' => $refundData['refund_id'] ?? throw new InvalidArgumentException('Gpay needs the refund_id that refund() was given.'),
+            'refundOrderDate' => $this->date(['created_at' => $refundData['refund_created_at'] ?? null]),
+        ]);
+
+        return [
+            'status' => ! $this->ok($data) ? 'pending' : match ($data['refundStatus'] ?? null) {
+                'S' => 'refunded',
+                'F' => 'failed',
+                default => 'pending',
+            },
+            'message' => $data['rspMessage'] ?? null,
+            'pg_transaction_id' => $data['tradeNo'] ?? null,
+            'amount' => $data['refundAmt'] ?? null,
+            'response' => $data,
+        ];
+    }
 }

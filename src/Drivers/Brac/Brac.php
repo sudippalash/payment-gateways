@@ -137,4 +137,23 @@ class Brac extends Driver
             'response' => $data,
         ];
     }
+
+    public function verifyRefund(array $credentials, array $refundData): array
+    {
+        // The refund (or void) is a transaction of its own; CyberSource can take a few minutes to know it (a 404: pending).
+        $id = $refundData['refund_pg_transaction_id']
+            ?? throw new InvalidArgumentException('BRAC Bank needs the refund_pg_transaction_id that refund() answered.');
+        $data = $this->api($credentials, 'get', "/tss/v2/transactions/{$id}");
+
+        // Accepted, like refund() takes it: the money goes out with the next settlement.
+        $done = ($data['applicationInformation']['reasonCode'] ?? null) == 100;
+
+        return [
+            'status' => $done ? 'refunded' : 'failed',
+            'message' => null,
+            'pg_transaction_id' => $id,
+            'amount' => $data['orderInformation']['amountDetails']['totalAmount'] ?? null,
+            'response' => $data,
+        ];
+    }
 }
