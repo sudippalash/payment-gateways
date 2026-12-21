@@ -44,7 +44,7 @@ Payment::pay($gateway, $credentials, $payment);              // start a payment
 Payment::callback($gateway, $credentials, $payment, $data);  // the gateway sent the customer back
 Payment::ipn($gateway, $credentials, $payment, $data);       // the gateway notified your server
 Payment::verify($gateway, $credentials, $payment);           // ask the gateway for the status (sync)
-Payment::refund($gateway, $credentials, $payment, $refund);  // give money back
+Payment::refund($gateway, $credentials, $refundData);        // give money back
 ```
 
 ## Request
@@ -82,21 +82,20 @@ You can build one `$payment` array with all the keys and pass it to every call: 
 | `pg_transaction_id` | bKash, BRAC Bank, CityTouch, MTB QR | The `pg_transaction_id` that `pay()` or `callback()` answered. These gateways can only be asked by their own id. |
 | `created_at`        | Gpay, for a payment of an earlier day | When the payment was made. Gpay finds an order by `transaction_id` and this date; today is taken when left out. |
 
-### `refund($gateway, $credentials, $payment, $refund)`
+### `refund($gateway, $credentials, $refundData)`
 
-| `$payment` key      | Required | Value                                                           |
+`$refundData` is your `$payment` array plus the refund's own keys, e.g. `$payment + ['refund_id' => 'RF-1', 'refund_amount' => 100]`.
+
+| `$refundData` key   | Required | Value                                                           |
 | ------------------- | -------- | --------------------------------------------------------------- |
 | `transaction_id`    | yes      | The same id `pay()` was given.                                  |
 | `pg_transaction_id` | all but Gpay | The `pg_transaction_id` that `pay()`, `callback()` or `verify()` answered. |
 | `amount`            | yes      | The amount that was paid.                                       |
 | `created_at`        | Gpay, for a payment of an earlier day | When the payment was made. Gpay finds an order by `transaction_id` and this date; today is taken when left out. |
 | `currency`          | no       | `BDT` when left out.                                            |
-
-| `$refund` key | Required | Value                                  |
-| ------------- | -------- | -------------------------------------- |
-| `id`          | yes      | Your unique id for the refund.         |
-| `amount`      | yes      | The amount to give back.               |
-| `reason`      | no       | Why it is given back.                  |
+| `refund_id`         | yes      | Your unique id for the refund.                                  |
+| `refund_amount`     | yes      | The amount to give back.                                        |
+| `refund_reason`     | no       | Why it is given back.                                           |
 
 ## Response
 
@@ -245,10 +244,10 @@ $this->save($order, $result);
 ### 5. Refund
 
 ```php
-$result = Payment::refund($order->gateway, $credentials, $this->payment($order), [
-    'id' => $refund->number,
-    'amount' => 100,
-    'reason' => 'Order cancelled',
+$result = Payment::refund($order->gateway, $credentials, $this->payment($order) + [
+    'refund_id' => $refund->number,
+    'refund_amount' => 100,
+    'refund_reason' => 'Order cancelled',
 ]);
 ```
 

@@ -114,18 +114,19 @@ class PaymentManager
      *
      * status is refunded, pending (the gateway is still at it) or failed;
      * success is true only for refunded. pg_transaction_id is the gateway's id for the refund.
+     * $refundData is the $payment keys plus refund_id, refund_amount (what to give back) and refund_reason.
      *
-     * @param  array{id?: string, amount: float|string, reason?: string}  $refund
+     * @param  array{transaction_id: string, pg_transaction_id?: string, amount: float|string, currency?: string, created_at?: mixed, refund_id?: string, refund_amount: float|string, refund_reason?: string}  $refundData
      * @return array{success: bool, status: 'refunded'|'pending'|'failed', message: string, pg_transaction_id: ?string, amount: mixed, response: ?array}
      *
      * @throws InvalidArgumentException for a gateway that isn't in the config.
      */
-    public function refund(string $gateway, array $credentials, array $payment, array $refund): array
+    public function refund(string $gateway, array $credentials, array $refundData): array
     {
-        $payment += ['currency' => 'BDT'];
+        $refundData += ['currency' => 'BDT'];
 
-        return $this->call($gateway, $credentials, ['status' => 'failed', 'pg_transaction_id' => null, 'amount' => null], function (PaymentInterface $driver) use ($credentials, $payment, $refund) {
-            $result = $driver->refund($credentials, $payment, $refund);
+        return $this->call($gateway, $credentials, ['status' => 'failed', 'pg_transaction_id' => null, 'amount' => null], function (PaymentInterface $driver) use ($credentials, $refundData) {
+            $result = $driver->refund($credentials, $refundData);
 
             return ['success' => $result['status'] === 'refunded'] + $result;
         });

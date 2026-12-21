@@ -13,7 +13,7 @@ use Sudip\PaymentGateway\PaymentManager;
  * @method static array callback(string $gateway, array $credentials, array $payment, array $data)
  * @method static array ipn(string $gateway, array $credentials, array $payment, array $data)
  * @method static array verify(string $gateway, array $credentials, array $payment)
- * @method static array refund(string $gateway, array $credentials, array $payment, array $refund)
+ * @method static array refund(string $gateway, array $credentials, array $refundData)
  *
  * @see PaymentManager
  */

@@ -132,7 +132,7 @@ test('an SSLCommerz payment is refunded by its bank id', function () {
         '*/merchantTransIDvalidationAPI.php*' => Http::response(['status' => 'success', 'refund_ref_id' => 'REF1']),
     ]);
 
-    $result = Payment::refund('sslcommerz', SSL, ['pg_transaction_id' => 'VAL1'] + PAYMENT, ['id' => 'RF-1', 'amount' => 100, 'reason' => 'Cancelled']);
+    $result = Payment::refund('sslcommerz', SSL, ['pg_transaction_id' => 'VAL1', 'refund_id' => 'RF-1', 'refund_amount' => 100, 'refund_reason' => 'Cancelled'] + PAYMENT);
 
     expect($result)->toMatchArray(['success' => true, 'status' => 'refunded', 'pg_transaction_id' => 'REF1']);
 
@@ -198,7 +198,7 @@ test('a bKash payment is refunded by its trxID', function () {
         '*/payment/refund' => Http::response(['refundTrxID' => 'REF1', 'transactionStatus' => 'Completed']),
     ]);
 
-    $result = Payment::refund('bkash', BKASH, ['pg_transaction_id' => 'PAY1'] + PAYMENT, ['amount' => 100]);
+    $result = Payment::refund('bkash', BKASH, ['pg_transaction_id' => 'PAY1', 'refund_amount' => 100] + PAYMENT);
 
     expect($result)->toMatchArray(['success' => true, 'status' => 'refunded', 'pg_transaction_id' => 'REF1']);
 
@@ -261,7 +261,7 @@ test('a BRAC Bank payment that is not settled is voided, a settled one refunded'
         '*/pts/v2/payments/CYB1/*' => Http::response(['id' => 'REF1', 'status' => $path === 'voids' ? 'VOIDED' : 'PENDING'], 201),
     ]);
 
-    $result = Payment::refund('brac', BRAC, ['pg_transaction_id' => 'CYB1'] + PAYMENT, ['amount' => 500]);
+    $result = Payment::refund('brac', BRAC, ['pg_transaction_id' => 'CYB1', 'refund_amount' => 500] + PAYMENT);
 
     expect($result)->toMatchArray(['success' => true, 'status' => 'refunded', 'pg_transaction_id' => 'REF1']);
 
@@ -273,7 +273,7 @@ test('a BRAC Bank payment that is not settled is voided, a settled one refunded'
 test('a BRAC Bank payment that is not settled cannot be given back in part', function () {
     Http::fake(['*/tss/v2/transactions/CYB1' => Http::response(['applicationInformation' => ['status' => 'PENDING']])]);
 
-    expect(Payment::refund('brac', BRAC, ['pg_transaction_id' => 'CYB1'] + PAYMENT, ['amount' => 100]))->toMatchArray(['success' => false, 'status' => 'failed']);
+    expect(Payment::refund('brac', BRAC, ['pg_transaction_id' => 'CYB1', 'refund_amount' => 100] + PAYMENT))->toMatchArray(['success' => false, 'status' => 'failed']);
 
     Http::assertSentCount(1);
 });
@@ -308,7 +308,7 @@ test('a CityTouch payment is verified, and has no refund', function () {
 
     Http::assertSent(fn (Request $request) => $request['citySecureToken'] === 'CITY1' && $request['login_password'] === 'pass-word');
 
-    expect(Payment::refund('citytouch', CITY, ['pg_transaction_id' => 'CITY1'] + PAYMENT, ['amount' => 500]))
+    expect(Payment::refund('citytouch', CITY, ['pg_transaction_id' => 'CITY1', 'refund_amount' => 500] + PAYMENT))
         ->toMatchArray(['success' => false, 'status' => 'failed', 'message' => 'CityTouch has no refund API.']);
 });
 
@@ -363,7 +363,7 @@ test('a Gpay refund that is still processing is asked once more', function () {
         '*/QryRefundSts.djson' => Http::response(['rspCode' => '000000', 'refundStatus' => 'S']),
     ]);
 
-    $result = Payment::refund('gpay', GPAY, ['created_at' => '2026-12-15'] + PAYMENT, ['id' => 'RF-1', 'amount' => 100]);
+    $result = Payment::refund('gpay', GPAY, ['created_at' => '2026-12-15', 'refund_id' => 'RF-1', 'refund_amount' => 100] + PAYMENT);
 
     expect($result)->toMatchArray(['success' => true, 'status' => 'refunded', 'pg_transaction_id' => 'REF1']);
 
@@ -394,7 +394,7 @@ test('an MTB QR payment is pending until the QR is paid, and has no refund', fun
 
     expect(Payment::verify('mtbqr', MTB, $payment))->toMatchArray(['success' => false, 'status' => 'pending', 'pg_transaction_id' => 'TRAN1'])
         ->and(Payment::verify('mtbqr', MTB, $payment))->toMatchArray(['success' => true, 'status' => 'paid', 'pg_transaction_id' => 'TRAN1'])
-        ->and(Payment::refund('mtbqr', MTB, $payment, ['amount' => 500])['success'])->toBeFalse();
+        ->and(Payment::refund('mtbqr', MTB, ['refund_amount' => 500] + $payment)['success'])->toBeFalse();
 
     Http::assertSent(fn (Request $request) => $request['checksum'] === sha1('tranId=TRAN1&userid='.base64_encode('user')));
 });
@@ -413,7 +413,7 @@ test('every gateway answers every call with the same keys', function () {
             ->and(array_keys(Payment::callback($gateway, $credentials, $payment, ['any' => 'thing'])))->toBe($status)
             ->and(array_keys(Payment::ipn($gateway, $credentials, $payment, ['any' => 'thing'])))->toBe($status)
             ->and(array_keys(Payment::verify($gateway, $credentials, $payment)))->toBe($status)
-            ->and(array_keys(Payment::refund($gateway, $credentials, $payment, ['id' => 'RF-1', 'amount' => 100])))->toBe($status);
+            ->and(array_keys(Payment::refund($gateway, $credentials, ['refund_id' => 'RF-1', 'refund_amount' => 100] + $payment)))->toBe($status);
     }
 });
 

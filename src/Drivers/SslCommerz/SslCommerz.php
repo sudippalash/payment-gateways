@@ -81,10 +81,10 @@ class SslCommerz extends Driver
         return ['response' => $data] + $this->answer($attempt, $attempt['status'] ?? null, $attempt['error'] ?? null);
     }
 
-    public function refund(array $credentials, array $payment, array $refund): array
+    public function refund(array $credentials, array $refundData): array
     {
         // The refund goes by the bank's id, which only the validation knows.
-        $bankId = $this->validation($credentials, $payment['pg_transaction_id'])['bank_tran_id'] ?? null;
+        $bankId = $this->validation($credentials, $refundData['pg_transaction_id'])['bank_tran_id'] ?? null;
 
         if (! $bankId) {
             return ['status' => 'failed', 'message' => 'SSLCommerz does not know this payment.', 'response' => null];
@@ -92,9 +92,9 @@ class SslCommerz extends Driver
 
         $data = $this->http()->get($this->url('/validator/api/merchantTransIDvalidationAPI.php'), [
             'bank_tran_id' => $bankId,
-            'refund_trans_id' => $refund['id'] ?? null,
-            'refund_amount' => $this->amount($refund['amount']),
-            'refund_remarks' => $refund['reason'] ?? 'Refund',
+            'refund_trans_id' => $refundData['refund_id'] ?? null,
+            'refund_amount' => $this->amount($refundData['refund_amount']),
+            'refund_remarks' => $refundData['refund_reason'] ?? 'Refund',
             'store_id' => $credentials['store_id'],
             'store_passwd' => $credentials['store_password'],
             'format' => 'json',
@@ -107,7 +107,7 @@ class SslCommerz extends Driver
             'status' => $done ? 'refunded' : 'failed',
             'message' => $data['errorReason'] ?? null,
             'pg_transaction_id' => $data['refund_ref_id'] ?? null,
-            'amount' => $refund['amount'],
+            'amount' => $refundData['refund_amount'],
             'response' => $data,
         ];
     }

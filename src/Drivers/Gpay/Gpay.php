@@ -70,19 +70,19 @@ class Gpay extends Driver
         ];
     }
 
-    public function refund(array $credentials, array $payment, array $refund): array
+    public function refund(array $credentials, array $refundData): array
     {
         $order = [
-            'refundOrderNo' => $refund['id'] ?? throw new InvalidArgumentException('Gpay needs an id for the refund.'),
+            'refundOrderNo' => $refundData['refund_id'] ?? throw new InvalidArgumentException('Gpay needs a refund_id for the refund.'),
             'refundOrderDate' => now('Asia/Dhaka')->format('Ymd'),
         ];
 
         $data = $this->call($credentials, '/opp/Ecommerce/RefundOrder.djson', $order + [
             'merchantId' => $credentials['merchant_id'],
-            'originOrderNo' => $payment['transaction_id'],
-            'originOrderDate' => $this->date($payment),
-            'refundAmt' => $this->amount($refund['amount']),
-            'refundReason' => Str::limit($refund['reason'] ?? 'Refund', 125),
+            'originOrderNo' => $refundData['transaction_id'],
+            'originOrderDate' => $this->date($refundData),
+            'refundAmt' => $this->amount($refundData['refund_amount']),
+            'refundReason' => Str::limit($refundData['refund_reason'] ?? 'Refund', 125),
         ]);
 
         $status = $this->ok($data) ? ($data['refundStatus'] ?? null) : null;
@@ -101,7 +101,7 @@ class Gpay extends Driver
             },
             'message' => $data['rspMessage'] ?? null,
             'pg_transaction_id' => $data['tradeNo'] ?? null,
-            'amount' => $refund['amount'],
+            'amount' => $refundData['refund_amount'],
             'response' => $data,
         ];
     }

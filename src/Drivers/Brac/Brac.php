@@ -104,22 +104,22 @@ class Brac extends Driver
         ];
     }
 
-    public function refund(array $credentials, array $payment, array $refund): array
+    public function refund(array $credentials, array $refundData): array
     {
-        $id = $payment['pg_transaction_id'];
+        $id = $refundData['pg_transaction_id'];
         $status = $this->api($credentials, 'get', "/tss/v2/transactions/{$id}")['applicationInformation']['status'] ?? null;
         $reference = ['clientReferenceInformation' => ['code' => $id]];
 
         if ($status === 'PENDING') {
             // Not settled yet, so there is nothing to refund: the sale is voided, which is all or nothing.
-            if (abs((float) $refund['amount'] - (float) $payment['amount']) >= 0.01) {
+            if (abs((float) $refundData['refund_amount'] - (float) $refundData['amount']) >= 0.01) {
                 return ['status' => 'failed', 'message' => 'The payment is not settled yet; until then only the full amount can be given back.', 'response' => null];
             }
 
             $data = $this->api($credentials, 'post', "/pts/v2/payments/{$id}/voids", $reference);
         } else {
             $data = $this->api($credentials, 'post', "/pts/v2/payments/{$id}/refunds", $reference + [
-                'orderInformation' => ['amountDetails' => ['totalAmount' => $this->amount($refund['amount']), 'currency' => $payment['currency']]],
+                'orderInformation' => ['amountDetails' => ['totalAmount' => $this->amount($refundData['refund_amount']), 'currency' => $refundData['currency']]],
             ]);
         }
 
@@ -130,7 +130,7 @@ class Brac extends Driver
             'status' => $done ? 'refunded' : 'failed',
             'message' => $data['errorInformation']['message'] ?? null,
             'pg_transaction_id' => $data['id'] ?? null,
-            'amount' => $refund['amount'],
+            'amount' => $refundData['refund_amount'],
             'response' => $data,
         ];
     }

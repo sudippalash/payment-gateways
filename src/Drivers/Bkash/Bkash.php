@@ -65,9 +65,9 @@ class Bkash extends Driver
         return $this->answer($paymentId, $this->status($this->authorised($credentials), $paymentId));
     }
 
-    public function refund(array $credentials, array $payment, array $refund): array
+    public function refund(array $credentials, array $refundData): array
     {
-        $paymentId = $this->paymentId($payment);
+        $paymentId = $this->paymentId($refundData);
         $http = $this->authorised($credentials);
         $paid = $this->status($http, $paymentId);
 
@@ -78,9 +78,9 @@ class Bkash extends Driver
         $data = $http->post($this->url('/payment/refund'), [
             'paymentID' => $paymentId,
             'trxID' => $paid['trxID'],
-            'sku' => $payment['transaction_id'] ?? $paymentId,
-            'amount' => $this->amount($refund['amount']),
-            'reason' => $refund['reason'] ?? 'Refund',
+            'sku' => $refundData['transaction_id'] ?? $paymentId,
+            'amount' => $this->amount($refundData['refund_amount']),
+            'reason' => $refundData['refund_reason'] ?? 'Refund',
         ])->throw()->json() ?? [];
 
         $done = ($data['transactionStatus'] ?? null) === 'Completed' && filled($data['refundTrxID'] ?? null);
@@ -89,7 +89,7 @@ class Bkash extends Driver
             'status' => $done ? 'refunded' : 'failed',
             'message' => $data['statusMessage'] ?? null,
             'pg_transaction_id' => $data['refundTrxID'] ?? null,
-            'amount' => $data['amount'] ?? $refund['amount'],
+            'amount' => $data['amount'] ?? $refundData['refund_amount'],
             'response' => $data,
         ];
     }

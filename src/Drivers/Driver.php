@@ -36,7 +36,7 @@ abstract class Driver implements PaymentInterface
     /**
      * For the gateways without a refund API.
      */
-    public function refund(array $credentials, array $payment, array $refund): array
+    public function refund(array $credentials, array $refundData): array
     {
         return [
             'status' => 'failed',
