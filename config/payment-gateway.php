@@ -12,22 +12,24 @@ use Sudip\PaymentGateway\Drivers\SslCommerz\SslCommerz;
 | Payment Gateways
 |--------------------------------------------------------------------------
 |
-| The credentials are not kept here: the app passes them to every call
-| (Payment::pay(), verify(), refund(), ...), so they can live wherever the
-| app keeps them (database, .env, ...).
+| Credentials are not stored here. The app passes them to every call
+| (Payment::pay(), verify(), refund(), ...), so they can be stored anywhere:
+| in the database, in .env, etc.
 |
-| driver: the class that talks to the gateway (implements PaymentInterface).
-| url / sandbox_url: the gateway's live and test address.
-| fields: the credentials the gateway needs, "text" or "secret". An app can
-| use them to build its settings form; secrets should be stored encrypted.
+| Each gateway has:
+| - name: the display name.
+| - driver: the class that talks to the gateway (implements PaymentInterface).
+| - url / sandbox_url: the gateway's live and test base URL.
+| - fields: the credentials the gateway needs, each "text" or "secret". Use
+|   them to build a settings form. Store secret values encrypted.
 |
 */
 
 return [
-    // true sends everything to the gateways' test addresses (sandbox_url).
+    // When true, every request goes to the gateways' test URLs (sandbox_url).
     'sandbox' => env('PAYMENT_GATEWAY_SANDBOX', false),
 
-    // Seconds to wait for a gateway to answer.
+    // How many seconds to wait for a gateway's response.
     'timeout' => 30,
 
     'gateways' => [
@@ -55,7 +57,8 @@ return [
             ],
         ],
 
-        // BRAC Bank cards, through CyberSource: Secure Acceptance to pay, the REST API to check and refund.
+        // BRAC Bank card payments through CyberSource: Secure Acceptance for paying,
+        // the REST API (api_url) for checking and refunding payments.
         'brac' => [
             'name' => 'BRAC Bank',
             'driver' => Brac::class,
@@ -66,7 +69,6 @@ return [
             'fields' => [
                 'merchant_id' => 'text',
                 'profile_id' => 'text',
-                // Not a secret: it is part of the form the customer's browser posts.
                 'access_key' => 'text',
                 'secret_key' => 'secret',
                 'key_id' => 'text',

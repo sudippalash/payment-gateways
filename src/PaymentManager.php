@@ -10,23 +10,26 @@ use Sudip\PaymentGateway\Contracts\PaymentInterface;
 use Throwable;
 
 /**
- * The request and the answer are the same for every gateway.
+ * The entry point of the package, used through the Payment facade.
  *
- * Request: $credentials (the gateway's fields in the config) and $payment:
- * - transaction_id: the app's unique id for the payment, which the gateway is given (the "tran id").
- * - amount, currency (BDT when left out).
- * - created_at: when the payment was made, optional (today when left out).
- * - pg_transaction_id: the id pay() or callback() answered, once there is one.
- * - callback_url, ipn_url, name, email, phone, description: for pay().
+ * Every method takes the gateway key (e.g. "bkash") and the gateway's
+ * credentials, calls the gateway's driver and returns an array with the same
+ * keys for every gateway. A key the gateway has no value for is null.
  *
- * Answer: always the same keys (null when a gateway has nothing for one),
- * never a "secret" credential, so it is safe to log. Nothing throws but an
- * unknown gateway.
+ * The methods never throw, except for an unknown gateway key. When something
+ * goes wrong (a missing credential, an HTTP error, missing data) the result has
+ * success = false and a message that explains why. Secret credentials are
+ * removed from the result, so it is safe to log.
+ *
+ * See PaymentInterface for the keys of $payment and $refundData.
  */
 class PaymentManager
 {
+    /** Error messages longer than this are shortened: they can contain a whole HTTP response. */
+    private const MAX_MESSAGE_LENGTH = 300;
+
     /**
-     * Every gateway in config/payment-gateway.php, keyed by gateway, e.g. to build a settings form.
+     * Every gateway in config/payment-gateway.php, keyed by gateway key. Useful to build a settings form.
      *
      * @return array<string, array{name: string, driver: class-string<PaymentInterface>, url: string, sandbox_url: string, fields: array<string, 'text'|'secret'>}>
      */
@@ -37,25 +40,29 @@ class PaymentManager
 
     /**
      * The driver of a gateway, e.g. driver('bkash').
+     *
+     * @throws InvalidArgumentException for a gateway that isn't in the config.
      */
     public function driver(string $gateway): PaymentInterface
     {
-        $driver = config("payment-gateway.gateways.{$gateway}.driver");
+        $driverClass = $this->gatewayConfig($gateway, 'driver');
 
-        if (! $driver) {
+        if (! $driverClass) {
             throw new InvalidArgumentException("Unsupported payment gateway: {$gateway}");
         }
 
-        return app($driver);
+        return app($driverClass);
     }
 
     /**
      * Start a payment.
      *
-     * On success one of url (send the customer there), html (show this page;
-     * it posts the customer to the gateway) or qr (show this text as a QR
-     * code, then ask verify() until it is paid) is set. pg_transaction_id is the
-     * gateway's id for the payment when it has one already: keep it.
+     * On success exactly one of these is set:
+     * - url: redirect the customer there.
+     * - html: show this page; it sends the customer to the gateway.
+     * - qr: show this text as a QR code, then call verify() until the payment is paid.
+     *
+     * pg_transaction_id is the gateway's id for the payment, if the gateway gives one at this point. Store it.
      *
      * @return array{success: bool, message: string, url: ?string, html: ?string, qr: ?string, pg_transaction_id: ?string, response: ?array}
      *
@@ -63,18 +70,17 @@ class PaymentManager
      */
     public function pay(string $gateway, array $credentials, array $payment): array
     {
-        $payment += ['currency' => 'BDT'];
+        $payment['currency'] ??= 'BDT';
 
-        return $this->call(
-            $gateway,
-            $credentials,
-            ['url' => null, 'html' => null, 'qr' => null, 'pg_transaction_id' => null],
-            fn (PaymentInterface $driver) => $driver->pay($credentials, $payment)
-        );
+        $defaults = ['url' => null, 'html' => null, 'qr' => null, 'pg_transaction_id' => null];
+
+        return $this->execute($gateway, $credentials, $defaults, function (PaymentInterface $driver) use ($credentials, $payment) {
+            return $driver->pay($credentials, $payment);
+        });
     }
 
     /**
-     * The gateway sent the customer back to callback_url: $data is what it sent.
+     * Handle the customer coming back to callback_url. $data is what the gateway sent, e.g. $request->all().
      *
      * @return array{success: bool, status: 'paid'|'pending'|'failed'|'cancelled', message: string, pg_transaction_id: ?string, amount: mixed, response: ?array}
      *
@@ -82,11 +88,13 @@ class PaymentManager
      */
     public function callback(string $gateway, array $credentials, array $payment, array $data): array
     {
-        return $this->status($gateway, $credentials, $payment, fn (PaymentInterface $driver) => $driver->callback($credentials, $payment, $data));
+        return $this->paymentStatus($gateway, $credentials, $payment, function (PaymentInterface $driver) use ($credentials, $payment, $data) {
+            return $driver->callback($credentials, $payment, $data);
+        });
     }
 
     /**
-     * The gateway notified the server at ipn_url: $data is what it sent.
+     * Handle a notification the gateway sent to ipn_url. $data is what the gateway sent, e.g. $request->all().
      *
      * @return array{success: bool, status: 'paid'|'pending'|'failed'|'cancelled', message: string, pg_transaction_id: ?string, amount: mixed, response: ?array}
      *
@@ -94,11 +102,13 @@ class PaymentManager
      */
     public function ipn(string $gateway, array $credentials, array $payment, array $data): array
     {
-        return $this->status($gateway, $credentials, $payment, fn (PaymentInterface $driver) => $driver->ipn($credentials, $payment, $data));
+        return $this->paymentStatus($gateway, $credentials, $payment, function (PaymentInterface $driver) use ($credentials, $payment, $data) {
+            return $driver->ipn($credentials, $payment, $data);
+        });
     }
 
     /**
-     * Ask the gateway for the status of a payment, e.g. to sync one whose callback never arrived.
+     * Ask the gateway for the status of a payment, e.g. when its callback never arrived.
      *
      * @return array{success: bool, status: 'paid'|'pending'|'failed'|'cancelled', message: string, pg_transaction_id: ?string, amount: mixed, response: ?array}
      *
@@ -106,15 +116,16 @@ class PaymentManager
      */
     public function verify(string $gateway, array $credentials, array $payment): array
     {
-        return $this->status($gateway, $credentials, $payment, fn (PaymentInterface $driver) => $driver->verify($credentials, $payment));
+        return $this->paymentStatus($gateway, $credentials, $payment, function (PaymentInterface $driver) use ($credentials, $payment) {
+            return $driver->verify($credentials, $payment);
+        });
     }
 
     /**
-     * Give money back.
+     * Refund a payment, fully or partly.
      *
-     * status is refunded, pending (the gateway is still at it) or failed;
-     * success is true only for refunded. pg_transaction_id is the gateway's id for the refund.
-     * $refundData is the $payment keys plus refund_id, refund_amount (what to give back) and refund_reason.
+     * $refundData is the $payment array plus refund_id, refund_amount and refund_reason.
+     * pg_transaction_id in the result is the gateway's id for the refund: store it for verifyRefund().
      *
      * @param  array{transaction_id: string, pg_transaction_id?: string, currency?: string, created_at?: mixed, refund_id?: string, refund_amount: float|string, refund_reason?: string}  $refundData
      * @return array{success: bool, status: 'refunded'|'pending'|'failed', message: string, pg_transaction_id: ?string, amount: mixed, response: ?array}
@@ -123,21 +134,19 @@ class PaymentManager
      */
     public function refund(string $gateway, array $credentials, array $refundData): array
     {
-        $refundData += ['currency' => 'BDT'];
+        $refundData['currency'] ??= 'BDT';
 
-        return $this->call($gateway, $credentials, ['status' => 'failed', 'pg_transaction_id' => null, 'amount' => null], function (PaymentInterface $driver) use ($credentials, $refundData) {
-            $result = $driver->refund($credentials, $refundData);
+        $defaults = ['status' => PaymentStatus::FAILED, 'pg_transaction_id' => null, 'amount' => null];
 
-            return ['success' => $result['status'] === 'refunded'] + $result;
+        return $this->refundStatus($gateway, $credentials, $defaults, function (PaymentInterface $driver) use ($credentials, $refundData) {
+            return $driver->refund($credentials, $refundData);
         });
     }
 
     /**
-     * Ask the gateway for the status of a refund, e.g. one refund() answered pending for.
+     * Ask the gateway for the status of a refund, e.g. one that refund() returned as pending.
      *
-     * status is refunded, pending (the gateway is still at it, or couldn't be
-     * asked: ask again) or failed; success is true only for refunded.
-     * pg_transaction_id is the gateway's id for the refund.
+     * The status is pending when the gateway could not be asked: ask again later.
      *
      * @param  array{pg_transaction_id?: string, refund_id?: string, refund_pg_transaction_id?: string, refund_created_at?: mixed}  $refundData
      * @return array{success: bool, status: 'refunded'|'pending'|'failed', message: string, pg_transaction_id: ?string, amount: mixed, response: ?array}
@@ -146,110 +155,208 @@ class PaymentManager
      */
     public function verifyRefund(string $gateway, array $credentials, array $refundData): array
     {
-        $defaults = ['status' => 'pending', 'pg_transaction_id' => $refundData['refund_pg_transaction_id'] ?? null, 'amount' => null];
+        $defaults = [
+            'status' => PaymentStatus::PENDING,
+            'pg_transaction_id' => $refundData['refund_pg_transaction_id'] ?? null,
+            'amount' => null,
+        ];
 
-        return $this->call($gateway, $credentials, $defaults, function (PaymentInterface $driver) use ($credentials, $refundData) {
-            $result = $driver->verifyRefund($credentials, $refundData);
-
-            return ['success' => $result['status'] === 'refunded'] + $result;
+        return $this->refundStatus($gateway, $credentials, $defaults, function (PaymentInterface $driver) use ($credentials, $refundData) {
+            return $driver->verifyRefund($credentials, $refundData);
         });
     }
 
     /**
-     * The answer of callback(), ipn() and verify().
+     * Shared by callback(), ipn() and verify().
      *
-     * status is paid, pending (not paid yet, or the gateway couldn't be asked:
-     * ask again), failed or cancelled; success is true only for paid. A payment
-     * the gateway answers for another transaction_id than $payment's is
-     * not paid. amount is what the gateway took: the app compares it with its own.
+     * success is true only when the status is paid. When the gateway can't be
+     * asked, the status is pending, so the app can ask again later.
      */
-    private function status(string $gateway, array $credentials, array $payment, Closure $ask): array
+    private function paymentStatus(string $gateway, array $credentials, array $payment, Closure $action): array
     {
-        $defaults = ['status' => 'pending', 'pg_transaction_id' => $payment['pg_transaction_id'] ?? null, 'amount' => null];
+        $defaults = [
+            'status' => PaymentStatus::PENDING,
+            'pg_transaction_id' => $payment['pg_transaction_id'] ?? null,
+            'amount' => null,
+        ];
 
-        return $this->call($gateway, $credentials, $defaults, function (PaymentInterface $driver) use ($payment, $ask) {
-            $result = $ask($driver);
-            $id = $result['transaction_id'] ?? null;
-            unset($result['transaction_id']);
+        return $this->execute($gateway, $credentials, $defaults, function (PaymentInterface $driver) use ($payment, $action) {
+            $result = $this->rejectOtherPayment($action($driver), $payment);
+            $result['success'] = $result['status'] === PaymentStatus::PAID;
 
-            if ($result['status'] === 'paid' && isset($id, $payment['transaction_id']) && (string) $id !== (string) $payment['transaction_id']) {
-                // Someone else's paid payment, sent to this one's callback.
-                $result = ['status' => 'pending', 'message' => "The gateway answered for payment {$id}, not {$payment['transaction_id']}."] + $result;
-            }
-
-            return ['success' => $result['status'] === 'paid'] + $result;
+            return $result;
         });
     }
 
     /**
-     * Run a driver call and give its answer the shape every answer has.
+     * Shared by refund() and verifyRefund(). success is true only when the status is refunded.
      */
-    private function call(string $gateway, array $credentials, array $defaults, Closure $action): array
+    private function refundStatus(string $gateway, array $credentials, array $defaults, Closure $action): array
     {
-        $driver = $this->driver($gateway);
-        $gatewayName = config("payment-gateway.gateways.{$gateway}.name");
-        $fields = config("payment-gateway.gateways.{$gateway}.fields", []);
+        return $this->execute($gateway, $credentials, $defaults, function (PaymentInterface $driver) use ($action) {
+            $result = $action($driver);
+            $result['success'] = $result['status'] === PaymentStatus::REFUNDED;
 
-        $result = null;
+            return $result;
+        });
+    }
 
-        foreach (array_keys($fields) as $field) {
-            if (blank($credentials[$field] ?? null)) {
-                $result = ['message' => "{$gatewayName} needs the {$field} credential."];
-                break;
-            }
+    /**
+     * A driver may report a paid payment with another transaction_id than ours,
+     * e.g. when the callback of one payment is sent to the callback URL of
+     * another. Such a result can't be trusted, so it becomes pending.
+     */
+    private function rejectOtherPayment(array $result, array $payment): array
+    {
+        $reportedId = $result['transaction_id'] ?? null;
+        $expectedId = $payment['transaction_id'] ?? null;
+
+        if ($result['status'] !== PaymentStatus::PAID || $reportedId === null || $expectedId === null) {
+            return $result;
         }
 
-        try {
-            $result ??= $action($driver);
-        } catch (Throwable $e) {
-            // A gateway that answers with an HTTP error still has an answer to show.
-            $result = ['message' => $e->getMessage(), 'response' => $e instanceof RequestException ? $e->response->json() : null];
+        if ((string) $reportedId === (string) $expectedId) {
+            return $result;
         }
 
-        // The same keys for every gateway, whatever the driver gave.
-        $shape = ['success' => false, 'message' => ''] + $defaults + ['response' => null];
-        $result = array_merge($shape, array_intersect_key(array_filter($result, fn ($value) => $value !== null), $shape));
-
-        $hideSecrets = fn (string $text) => $this->hideSecrets($text, $credentials, $fields);
-
-        // An error can hold the request or a whole response page, so it is cut short.
-        $result['message'] = Str::limit($hideSecrets((string) $result['message']), 300);
-
-        if ($result['message'] === '') {
-            $result['message'] = $result['success'] ? "{$gatewayName} accepted the request." : "{$gatewayName} did not accept the request.";
-        }
-
-        if (is_array($result['response'])) {
-            array_walk_recursive($result['response'], function (&$value) use ($hideSecrets) {
-                $value = is_string($value) ? $hideSecrets($value) : $value;
-            });
-        }
+        $result['status'] = PaymentStatus::PENDING;
+        $result['message'] = "The gateway answered for payment {$reportedId}, not {$expectedId}.";
 
         return $result;
     }
 
     /**
-     * The text with every "secret" credential replaced by ***.
+     * Run a driver call and return its result in the shape every result has.
+     *
+     * @param  array  $defaults  The result keys of this call, in order, with their default values.
      */
-    private function hideSecrets(string $text, array $credentials, array $fields): string
+    private function execute(string $gateway, array $credentials, array $defaults, Closure $action): array
     {
-        foreach ($fields as $field => $type) {
-            $secret = $credentials[$field] ?? null;
+        $driver = $this->driver($gateway);
+        $result = $this->callDriver($gateway, $credentials, $driver, $action);
 
-            if ($type !== 'secret' || ! is_scalar($secret) || (string) $secret === '') {
-                continue;
+        return $this->formatResult($gateway, $credentials, $result, $defaults);
+    }
+
+    /**
+     * Check the credentials, then run the driver call. An exception becomes a result with its message.
+     */
+    private function callDriver(string $gateway, array $credentials, PaymentInterface $driver, Closure $action): array
+    {
+        $missingField = $this->findMissingCredential($gateway, $credentials);
+
+        if ($missingField !== null) {
+            return ['message' => $this->gatewayName($gateway)." needs the {$missingField} credential."];
+        }
+
+        try {
+            return $action($driver);
+        } catch (Throwable $exception) {
+            // An HTTP error response still carries the gateway's answer, which helps to find the problem.
+            $response = $exception instanceof RequestException ? $exception->response->json() : null;
+
+            return ['message' => $exception->getMessage(), 'response' => $response];
+        }
+    }
+
+    /**
+     * Give the result the same keys for every gateway, fill in a message and remove secret credentials.
+     */
+    private function formatResult(string $gateway, array $credentials, array $result, array $defaults): array
+    {
+        $template = ['success' => false, 'message' => ''] + $defaults + ['response' => null];
+
+        $formatted = [];
+        foreach ($template as $key => $default) {
+            $formatted[$key] = $result[$key] ?? $default;
+        }
+
+        $secrets = $this->secretValues($gateway, $credentials);
+
+        $message = $this->hideSecrets((string) $formatted['message'], $secrets);
+        $formatted['message'] = Str::limit($message, self::MAX_MESSAGE_LENGTH);
+
+        if ($formatted['message'] === '') {
+            $formatted['message'] = $formatted['success']
+                ? $this->gatewayName($gateway).' accepted the request.'
+                : $this->gatewayName($gateway).' did not accept the request.';
+        }
+
+        if (is_array($formatted['response'])) {
+            array_walk_recursive($formatted['response'], function (&$value) use ($secrets) {
+                if (is_string($value)) {
+                    $value = $this->hideSecrets($value, $secrets);
+                }
+            });
+        }
+
+        return $formatted;
+    }
+
+    /**
+     * The first credential field of the gateway that is empty, or null when all are filled in.
+     */
+    private function findMissingCredential(string $gateway, array $credentials): ?string
+    {
+        foreach (array_keys($this->gatewayConfig($gateway, 'fields', [])) as $field) {
+            if (blank($credentials[$field] ?? null)) {
+                return $field;
             }
+        }
 
-            $secret = (string) $secret;
+        return null;
+    }
 
-            // A gateway can echo the secret as it is, JSON-escaped, URL-encoded or Base64 encoded.
-            $text = str_replace(
-                [$secret, trim(json_encode($secret), '"'), urlencode($secret), rawurlencode($secret), base64_encode($secret)],
-                '***',
-                $text
-            );
+    /**
+     * The values of the credentials marked as "secret" in the config.
+     *
+     * @return string[]
+     */
+    private function secretValues(string $gateway, array $credentials): array
+    {
+        $secrets = [];
+
+        foreach ($this->gatewayConfig($gateway, 'fields', []) as $field => $type) {
+            $value = $credentials[$field] ?? null;
+
+            if ($type === 'secret' && is_scalar($value) && (string) $value !== '') {
+                $secrets[] = (string) $value;
+            }
+        }
+
+        return $secrets;
+    }
+
+    /**
+     * Replace every secret in the text with ***.
+     *
+     * @param  string[]  $secrets
+     */
+    private function hideSecrets(string $text, array $secrets): string
+    {
+        foreach ($secrets as $secret) {
+            // A gateway may echo a secret as it is, JSON escaped, URL encoded or Base64 encoded.
+            $variants = [
+                $secret,
+                trim(json_encode($secret), '"'),
+                urlencode($secret),
+                rawurlencode($secret),
+                base64_encode($secret),
+            ];
+
+            $text = str_replace($variants, '***', $text);
         }
 
         return $text;
+    }
+
+    private function gatewayName(string $gateway): string
+    {
+        return $this->gatewayConfig($gateway, 'name', $gateway);
+    }
+
+    private function gatewayConfig(string $gateway, string $key, mixed $default = null): mixed
+    {
+        return config("payment-gateway.gateways.{$gateway}.{$key}", $default);
     }
 }

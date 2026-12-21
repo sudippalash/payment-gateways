@@ -4,21 +4,25 @@ namespace Sudip\PaymentGateway\Drivers;
 
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
+use InvalidArgumentException;
 use Sudip\PaymentGateway\Contracts\PaymentInterface;
+use Sudip\PaymentGateway\PaymentStatus;
 
 /**
- * What the drivers share. Each gateway has a folder: the driver holds the
- * six calls of PaymentInterface, its trait holds how the gateway is spoken to.
+ * Base class of the gateway drivers: default implementations and shared helpers.
+ *
+ * Each gateway has its own folder with a driver class (the calls of
+ * PaymentInterface) and a trait (how to talk to the gateway: signing, tokens, requests).
  */
 abstract class Driver implements PaymentInterface
 {
     /**
-     * The gateway's key in config/payment-gateway.php.
+     * The gateway's key in config/payment-gateway.php, e.g. "bkash".
      */
     protected string $gateway;
 
     /**
-     * For the gateways whose callback says nothing to trust: the status is asked.
+     * Default: the callback data is not trusted, so the payment status is asked from the gateway.
      */
     public function callback(array $credentials, array $payment, array $data): array
     {
@@ -26,7 +30,7 @@ abstract class Driver implements PaymentInterface
     }
 
     /**
-     * For the gateways that notify the server with what they send the customer back with.
+     * Default: the gateway notifies the server with the same data as the callback.
      */
     public function ipn(array $credentials, array $payment, array $data): array
     {
@@ -34,38 +38,47 @@ abstract class Driver implements PaymentInterface
     }
 
     /**
-     * For the gateways without a refund API.
+     * Default for gateways without a refund API.
      */
     public function refund(array $credentials, array $refundData): array
     {
-        return $this->noRefund();
+        return $this->refundNotSupported();
     }
 
     /**
-     * For the gateways without a refund API. A driver that has refund() has this too.
+     * Default for gateways without a refund API. A driver that implements refund() must implement this too.
      */
     public function verifyRefund(array $credentials, array $refundData): array
     {
-        return $this->noRefund();
+        return $this->refundNotSupported();
     }
 
-    protected function noRefund(): array
+    protected function refundNotSupported(): array
     {
         return [
-            'status' => 'failed',
-            'message' => config("payment-gateway.gateways.{$this->gateway}.name").' has no refund API.',
+            'status' => PaymentStatus::FAILED,
+            'message' => $this->gatewayName().' has no refund API.',
             'response' => null,
         ];
     }
 
-    /**
-     * The gateway's live or sandbox address, followed by the path.
-     */
-    protected function url(string $path = '', string $key = 'url'): string
+    protected function gatewayName(): string
     {
-        $key = config('payment-gateway.sandbox') ? "sandbox_{$key}" : $key;
+        return config("payment-gateway.gateways.{$this->gateway}.name");
+    }
 
-        return config("payment-gateway.gateways.{$this->gateway}.{$key}").$path;
+    /**
+     * The gateway's base URL followed by the path. The sandbox URL is used when sandbox mode is on.
+     *
+     * @param  string  $urlKey  The URL to use from the gateway's config, e.g. "api_url".
+     */
+    protected function url(string $path = '', string $urlKey = 'url'): string
+    {
+        if (config('payment-gateway.sandbox')) {
+            $urlKey = "sandbox_{$urlKey}";
+        }
+
+        return config("payment-gateway.gateways.{$this->gateway}.{$urlKey}").$path;
     }
 
     protected function http(): PendingRequest
@@ -73,15 +86,34 @@ abstract class Driver implements PaymentInterface
         return Http::timeout(config('payment-gateway.timeout'));
     }
 
-    protected function amount(mixed $amount): string
+    /**
+     * An amount with two decimals, e.g. "500.00".
+     */
+    protected function formatAmount(mixed $amount): string
     {
         return number_format((float) $amount, 2, '.', '');
     }
 
     /**
-     * A page that posts the customer to the gateway with the fields.
+     * The value of a required key.
+     *
+     * @throws InvalidArgumentException when the key is missing or empty.
      */
-    protected function form(string $url, array $fields): string
+    protected function requireValue(array $data, string $key, string $errorMessage): mixed
+    {
+        $value = $data[$key] ?? null;
+
+        if (blank($value)) {
+            throw new InvalidArgumentException($errorMessage);
+        }
+
+        return $value;
+    }
+
+    /**
+     * An HTML page that posts the fields to the gateway as soon as it loads.
+     */
+    protected function autoSubmitForm(string $url, array $fields): string
     {
         $inputs = '';
         foreach ($fields as $name => $value) {
@@ -89,7 +121,9 @@ abstract class Driver implements PaymentInterface
         }
 
         return '<!DOCTYPE html><html><head><title>Redirecting...</title></head>'
-            .'<body onload="document.forms[0].submit()"><form method="POST" action="'.e($url).'">'.$inputs
-            .'<noscript><button type="submit">Continue to payment</button></noscript></form></body></html>';
+            .'<body onload="document.forms[0].submit()">'
+            .'<form method="POST" action="'.e($url).'">'.$inputs
+            .'<noscript><button type="submit">Continue to payment</button></noscript>'
+            .'</form></body></html>';
     }
 }

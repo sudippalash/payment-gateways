@@ -2,27 +2,32 @@
 
 namespace Sudip\PaymentGateway\Drivers\CityTouch;
 
+use Sudip\PaymentGateway\PaymentStatus;
+
 trait CityTouchTrait
 {
     /**
-     * Ask CityTouch what became of the transaction with this id (its citySecureToken).
+     * Ask CityTouch for the status of a transaction. CityTouch calls its id "citySecureToken".
      */
-    protected function validate(array $credentials, string $token): array
+    protected function fetchTransaction(array $credentials, string $transactionId): array
     {
-        $data = $this->http()->post($this->url('/CityBank/merchant/validatetrn'), [
+        $response = $this->http()->post($this->url('/CityBank/merchant/validatetrn'), [
             'loginname' => $credentials['loginname'],
             'login_password' => $credentials['login_password'],
-            'citySecureToken' => $token,
+            'citySecureToken' => $transactionId,
         ])->throw()->json() ?? [];
 
+        $isPaid = (string) ($response['txnStatus'] ?? '') === '1';
+
         return [
-            'status' => ($data['txnStatus'] ?? null) == '1' ? 'paid' : 'failed',
+            'status' => $isPaid ? PaymentStatus::PAID : PaymentStatus::FAILED,
             'message' => null,
-            // shortcut: if the answer doesn't name the payment, only the amount ties it to this one; always pass amount.
-            'transaction_id' => $data['merchanRefNo'] ?? null,
-            'pg_transaction_id' => $data['transactionId'] ?? $token,
-            'amount' => $data['txnamount'] ?? null,
-            'response' => $data,
+            // Note: when the response doesn't name the payment, only the amount ties it to
+            // this payment, so always compare the amount.
+            'transaction_id' => $response['merchanRefNo'] ?? null,
+            'pg_transaction_id' => $response['transactionId'] ?? $transactionId,
+            'amount' => $response['txnamount'] ?? null,
+            'response' => $response,
         ];
     }
 }

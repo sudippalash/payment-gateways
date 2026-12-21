@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Http;
 use Sudip\PaymentGateway\Contracts\PaymentInterface;
 use Sudip\PaymentGateway\Facades\Payment;
 
+// Test credentials of each gateway.
 const SSL = ['store_id' => 'store', 'store_password' => 'secret/pass'];
 const BKASH = ['app_key' => 'key', 'app_secret' => 'app-secret', 'username' => 'user', 'password' => 'pass-word'];
 const BRAC = ['merchant_id' => 'merchant', 'profile_id' => 'profile', 'access_key' => 'access', 'secret_key' => 'secret-key', 'key_id' => 'key-id', 'shared_secret' => 'c2hhcmVk'];
@@ -14,13 +15,34 @@ const MTB = ['api_key' => 'api-key', 'userid' => 'user', 'password' => 'pass-wor
 
 const PAYMENT = ['transaction_id' => 'INV-1', 'amount' => 500, 'callback_url' => 'https://app.test/callback/INV-1'];
 
-/** A Secure Acceptance message signed the way CyberSource signs it. */
+/**
+ * Signs the fields the way CyberSource signs a Secure Acceptance callback: every field is signed.
+ */
 function bracSigned(array $fields, string $secretKey = 'secret-key'): array
 {
     $fields['signed_field_names'] = implode(',', [...array_keys($fields), 'signed_field_names']);
-    $data = implode(',', array_map(fn ($name) => $name.'='.$fields[$name], explode(',', $fields['signed_field_names'])));
 
-    return $fields + ['signature' => base64_encode(hash_hmac('sha256', $data, $secretKey, true))];
+    return $fields + ['signature' => bracSignature($fields, $secretKey)];
+}
+
+/**
+ * HMAC-SHA256 of "name=value,..." over the fields listed in signed_field_names, Base64 encoded.
+ */
+function bracSignature(array $fields, string $secretKey): string
+{
+    $pairs = array_map(fn (string $name) => $name.'='.$fields[$name], explode(',', $fields['signed_field_names']));
+
+    return base64_encode(hash_hmac('sha256', implode(',', $pairs), $secretKey, true));
+}
+
+/**
+ * The hidden input fields of an HTML form, as name => value.
+ */
+function formFields(string $html): array
+{
+    preg_match_all('/name="([^"]+)" value="([^"]*)"/', $html, $matches);
+
+    return array_map('html_entity_decode', array_combine($matches[1], $matches[2]));
 }
 
 test('every gateway has a driver, a name, fields and both addresses', function () {
@@ -56,7 +78,7 @@ test('sandbox mode uses the sandbox address', function () {
     expect(Payment::pay('sslcommerz', SSL, PAYMENT)['success'])->toBeTrue();
 });
 
-test('an HTTP error is answered with the gateway response and without the credentials', function () {
+test('an HTTP error returns the gateway response with the credentials hidden', function () {
     Http::fake(['*' => Http::response(['failedreason' => 'password secret/pass is wrong'], 401)]);
 
     $result = Payment::pay('sslcommerz', SSL, PAYMENT);
@@ -100,15 +122,13 @@ test('an SSLCommerz payment is verified with the val_id of the callback', functi
     Http::assertSent(fn (Request $request) => $request['val_id'] === 'VAL1' && $request['store_passwd'] === 'secret/pass');
 });
 
-test('a payment paid for another id is not paid', function (array $answer, string $status) {
-    Http::fake(['*' => Http::response(['status' => 'VALID', 'val_id' => 'VAL1'] + $answer)]);
+test('a payment the gateway confirms for another transaction_id is pending, not paid', function () {
+    Http::fake(['*' => Http::response(['status' => 'VALID', 'val_id' => 'VAL1', 'tran_id' => 'INV-2', 'currency_amount' => '500.00'])]);
 
     $result = Payment::callback('sslcommerz', SSL, PAYMENT, ['status' => 'VALID', 'val_id' => 'VAL1']);
 
-    expect($result['success'])->toBeFalse()->and($result['status'])->toBe($status);
-})->with([
-    'another payment' => [['tran_id' => 'INV-2', 'currency_amount' => '500.00'], 'pending'],
-]);
+    expect($result)->toMatchArray(['success' => false, 'status' => 'pending']);
+});
 
 test('an SSLCommerz callback without a valid payment is failed, cancelled or pending', function (array $callback, string $status) {
     Http::fake(['*' => Http::response(['status' => 'INVALID_TRANSACTION'])]);
@@ -125,6 +145,18 @@ test('a gateway that cannot be reached leaves the payment pending', function () 
 
     expect(Payment::ipn('sslcommerz', SSL, PAYMENT, ['val_id' => 'VAL1']))->toMatchArray(['success' => false, 'status' => 'pending']);
 });
+
+test('an SSLCommerz payment whose callback never arrived is verified by its transaction_id', function (array $attempts, string $status, ?string $valId) {
+    Http::fake(['*/merchantTransIDvalidationAPI.php*' => Http::response(['APIConnect' => 'DONE', 'element' => $attempts])]);
+
+    expect(Payment::verify('sslcommerz', SSL, PAYMENT))->toMatchArray(['success' => $status === 'paid', 'status' => $status, 'pg_transaction_id' => $valId]);
+
+    Http::assertSent(fn (Request $request) => $request['tran_id'] === 'INV-1' && $request['store_passwd'] === 'secret/pass');
+})->with([
+    'paid on the second attempt' => [[['status' => 'FAILED', 'tran_id' => 'INV-1'], ['status' => 'VALID', 'tran_id' => 'INV-1', 'val_id' => 'VAL2', 'currency_amount' => '500.00']], 'paid', 'VAL2'],
+    'failed' => [[['status' => 'FAILED', 'tran_id' => 'INV-1', 'error' => 'Declined']], 'failed', null],
+    'never tried' => [[], 'pending', null],
+]);
 
 test('an SSLCommerz payment is refunded by its bank id', function () {
     Http::fake([
@@ -151,7 +183,7 @@ test('an SSLCommerz refund is verified by its refund_ref_id', function (string $
 
 // bKash
 
-test('a bKash payment is started with a token that is asked once', function () {
+test('a bKash payment is started, and the token is requested only once', function () {
     Http::fake([
         '*/token/grant' => Http::response(['id_token' => 'TOKEN']),
         '*/create' => Http::response(['paymentID' => 'PAY1', 'bkashURL' => 'https://pay.bka.sh/1', 'statusMessage' => 'Successful']),
@@ -189,6 +221,17 @@ test('a bKash payment that was executed before is asked for its status', functio
     ]);
 
     expect(Payment::callback('bkash', BKASH, ['pg_transaction_id' => 'PAY1'] + PAYMENT, ['status' => 'success'])['status'])->toBe('paid');
+});
+
+test('a bKash payment is verified by its status, without executing it', function () {
+    Http::fake([
+        '*/token/grant' => Http::response(['id_token' => 'TOKEN']),
+        '*/payment/status' => Http::response(['trxID' => 'TRX1', 'transactionStatus' => 'Completed', 'amount' => '500.00', 'merchantInvoiceNumber' => 'INV-1']),
+    ]);
+
+    expect(Payment::verify('bkash', BKASH, ['pg_transaction_id' => 'PAY1'] + PAYMENT))->toMatchArray(['success' => true, 'status' => 'paid']);
+
+    Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/execute'));
 });
 
 test('a bKash payment the customer cancelled is not executed', function () {
@@ -242,12 +285,10 @@ test('a BRAC Bank payment is a signed form', function () {
         ->toContain('name="amount" value="500.00"')
         ->not->toContain('secret-key');
 
-    // The signature is the one CyberSource will compute over the signed fields.
-    preg_match_all('/name="([^"]+)" value="([^"]*)"/', $result['html'], $inputs);
-    $fields = array_map('html_entity_decode', array_combine($inputs[1], $inputs[2]));
-    $data = implode(',', array_map(fn ($name) => $name.'='.$fields[$name], explode(',', $fields['signed_field_names'])));
+    // The signature must match the one CyberSource computes over the signed fields.
+    $fields = formFields($result['html']);
 
-    expect($fields['signature'])->toBe(base64_encode(hash_hmac('sha256', $data, 'secret-key', true)))
+    expect($fields['signature'])->toBe(bracSignature($fields, 'secret-key'))
         ->and($fields['signed_field_names'])->toContain('amount')->toContain('transaction_uuid')->toContain('unsigned_field_names');
 
     Http::assertNothingSent();
@@ -270,11 +311,11 @@ test('a forged BRAC Bank callback is not paid', function (Closure $forge) {
 })->with([
     'a changed field' => [fn (array $callback) => ['decision' => 'ACCEPT', 'reason_code' => '100', 'auth_response' => '00'] + $callback],
     'another key' => [fn () => bracSigned(['decision' => 'ACCEPT', 'reason_code' => '100', 'auth_response' => '00', 'req_transaction_uuid' => 'INV-1', 'auth_amount' => '500.00'], 'guessed-key')],
-    // The form of pay() carries a valid signature of the same key.
+    // The payment form from pay() has a valid signature made with the same key.
     'the pay form with an unsigned decision' => [function () {
-        preg_match_all('/name="([^"]+)" value="([^"]*)"/', Payment::pay('brac', BRAC, PAYMENT)['html'], $inputs);
+        $payForm = formFields(Payment::pay('brac', BRAC, PAYMENT)['html']);
 
-        return array_combine($inputs[1], $inputs[2]) + ['decision' => 'ACCEPT', 'reason_code' => '100', 'auth_response' => '00', 'req_transaction_uuid' => 'INV-1', 'auth_amount' => '500.00'];
+        return $payForm + ['decision' => 'ACCEPT', 'reason_code' => '100', 'auth_response' => '00', 'req_transaction_uuid' => 'INV-1', 'auth_amount' => '500.00'];
     }],
 ]);
 
@@ -454,10 +495,10 @@ test('an MTB QR payment is pending until the QR is paid, and has no refund', fun
     Http::assertSent(fn (Request $request) => $request['checksum'] === sha1('tranId=TRAN1&userid='.base64_encode('user')));
 });
 
-// The same request and answer for every gateway
+// The same request and result for every gateway
 
-test('every gateway answers every call with the same keys', function () {
-    // No gateway answers anything useful here: the keys must be there all the same.
+test('every gateway returns the same keys for every call', function () {
+    // The gateways return nothing useful here, but the result keys must still all be there.
     Http::fake(['*' => Http::response([])]);
 
     $payment = ['pg_transaction_id' => 'GW1', 'created_at' => '2026-12-15', 'ipn_url' => 'https://app.test/ipn/INV-1', 'phone' => '01712345678'] + PAYMENT;
@@ -473,41 +514,21 @@ test('every gateway answers every call with the same keys', function () {
     }
 });
 
-test('an SSLCommerz payment whose callback never arrived is verified by its id', function (array $attempts, string $status, ?string $gatewayId) {
-    Http::fake(['*/merchantTransIDvalidationAPI.php*' => Http::response(['APIConnect' => 'DONE', 'element' => $attempts])]);
-
-    expect(Payment::verify('sslcommerz', SSL, PAYMENT))->toMatchArray(['success' => $status === 'paid', 'status' => $status, 'pg_transaction_id' => $gatewayId]);
-
-    Http::assertSent(fn (Request $request) => $request['tran_id'] === 'INV-1' && $request['store_passwd'] === 'secret/pass');
-})->with([
-    'paid on the second attempt' => [[['status' => 'FAILED', 'tran_id' => 'INV-1'], ['status' => 'VALID', 'tran_id' => 'INV-1', 'val_id' => 'VAL2', 'currency_amount' => '500.00']], 'paid', 'VAL2'],
-    'failed' => [[['status' => 'FAILED', 'tran_id' => 'INV-1', 'error' => 'Declined']], 'failed', null],
-    'never tried' => [[], 'pending', null],
-]);
-
-test('a bKash payment is verified by its status, without executing it', function () {
-    Http::fake([
-        '*/token/grant' => Http::response(['id_token' => 'TOKEN']),
-        '*/payment/status' => Http::response(['trxID' => 'TRX1', 'transactionStatus' => 'Completed', 'amount' => '500.00', 'merchantInvoiceNumber' => 'INV-1']),
-    ]);
-
-    expect(Payment::verify('bkash', BKASH, ['pg_transaction_id' => 'PAY1'] + PAYMENT))->toMatchArray(['success' => true, 'status' => 'paid']);
-
-    Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/execute'));
-});
-
-test('the ipn_url is given to the gateways that take one', function () {
+test('the ipn_url is sent to the gateways that accept one', function () {
     Http::fake(['*' => Http::response(['GatewayPageURL' => 'https://securepay.sslcommerz.com/pay/1'])]);
 
     $payment = ['ipn_url' => 'https://app.test/ipn/INV-1'] + PAYMENT;
+
+    // SSLCommerz: a request field.
     Payment::pay('sslcommerz', SSL, $payment);
 
     Http::assertSent(fn (Request $request) => $request['ipn_url'] === 'https://app.test/ipn/INV-1');
 
-    // BRAC Bank: a signed field of the form.
-    preg_match('/name="signed_field_names" value="([^"]+)"/', $html = Payment::pay('brac', BRAC, $payment)['html'], $signed);
+    // BRAC Bank: a signed field of the payment form, only when an ipn_url is given.
+    $fields = formFields(Payment::pay('brac', BRAC, $payment)['html']);
+    $fieldsWithoutIpn = formFields(Payment::pay('brac', BRAC, PAYMENT)['html']);
 
-    expect($html)->toContain('name="override_backoffice_post_url" value="https://app.test/ipn/INV-1"')
-        ->and($signed[1])->toContain('override_backoffice_post_url')
-        ->and(Payment::pay('brac', BRAC, PAYMENT)['html'])->not->toContain('override_backoffice_post_url');
+    expect($fields['override_backoffice_post_url'])->toBe('https://app.test/ipn/INV-1')
+        ->and($fields['signed_field_names'])->toContain('override_backoffice_post_url')
+        ->and($fieldsWithoutIpn)->not->toHaveKey('override_backoffice_post_url');
 });

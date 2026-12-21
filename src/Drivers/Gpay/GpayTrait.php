@@ -8,42 +8,54 @@ use Illuminate\Support\Str;
 trait GpayTrait
 {
     /**
-     * The order date of a payment: its created_at, or today. Gpay's dates are in Bangladesh time.
+     * A date in Gpay's format (Ymd, Bangladesh time). Today when $date is null.
      */
-    protected function date(array $payment): string
+    protected function formatDate(mixed $date): string
     {
-        return Carbon::parse($payment['created_at'] ?? null)->timezone('Asia/Dhaka')->format('Ymd');
+        return Carbon::parse($date)->timezone('Asia/Dhaka')->format('Ymd');
     }
 
     /**
-     * The success code is all zeros.
+     * Gpay's success code is all zeros, e.g. "000000".
      */
-    protected function ok(array $data): bool
+    protected function isSuccessful(array $response): bool
     {
-        $code = $data['rspCode'] ?? '';
+        $code = $response['rspCode'] ?? '';
 
         return is_string($code) && $code !== '' && trim($code, '0') === '';
     }
 
     /**
-     * A signed call to Gpay.
+     * A signed request to Gpay.
+     *
+     * The signature is SHA-256 of "AppKey&key1=value1&key2=value2...&AppKey",
+     * with the keys in ASCII order, Base64 encoded.
+     *
+     * Note: the signature of Gpay's response is not checked; the connection relies on HTTPS.
      */
-    protected function call(array $credentials, string $endpoint, array $payload): array
+    protected function signedRequest(array $credentials, string $endpoint, array $payload): array
     {
-        $payload = array_filter($payload + [
+        $payload += [
             'version' => '1.0',
             'appId' => $credentials['app_id'],
             'signType' => 'SHA256',
             'requestId' => str_replace('-', '', (string) Str::uuid()),
             'requestTime' => now('Asia/Dhaka')->format('YmdHis'),
-        ], fn ($value) => $value !== null && $value !== '');
+        ];
 
-        // Signature: SHA-256 of "AppKey&k1=v1&k2=v2...&AppKey", keys in ASCII order, Base64 encoded.
+        // Empty values are left out: they are neither sent nor signed.
+        $payload = array_filter($payload, fn ($value) => $value !== null && $value !== '');
+
         ksort($payload, SORT_STRING);
-        $pairs = implode('&', array_map(fn ($key, $value) => "{$key}={$value}", array_keys($payload), $payload));
-        $payload['signature'] = base64_encode(hash('sha256', "{$credentials['app_key']}&{$pairs}&{$credentials['app_key']}", true));
 
-        // shortcut: the signature of Gpay's answer isn't checked (the app this came from had the check switched off); it rests on HTTPS.
+        $pairs = [];
+        foreach ($payload as $key => $value) {
+            $pairs[] = "{$key}={$value}";
+        }
+
+        $appKey = $credentials['app_key'];
+        $payload['signature'] = base64_encode(hash('sha256', $appKey.'&'.implode('&', $pairs).'&'.$appKey, true));
+
         return $this->http()->post($this->url($endpoint), $payload)->throw()->json() ?? [];
     }
 }

@@ -2,11 +2,14 @@
 
 namespace Sudip\PaymentGateway\Drivers\SslCommerz;
 
-use InvalidArgumentException;
 use Sudip\PaymentGateway\Drivers\Driver;
+use Sudip\PaymentGateway\PaymentStatus;
 
 /**
- * SSLCommerz (API v4). pg_transaction_id is the val_id, which callback(), ipn() and verify() answer; pay() has none.
+ * SSLCommerz (API v4).
+ *
+ * pg_transaction_id is SSLCommerz's val_id, returned by callback(), ipn() and verify().
+ * pay() returns none.
  */
 class SslCommerz extends Driver
 {
@@ -14,13 +17,19 @@ class SslCommerz extends Driver
 
     protected string $gateway = 'sslcommerz';
 
+    /**
+     * One SSLCommerz endpoint for three things: a payment's status (by tran_id),
+     * a refund (by bank_tran_id) and a refund's status (by refund_ref_id).
+     */
+    private const MERCHANT_API = '/validator/api/merchantTransIDvalidationAPI.php';
+
     public function pay(array $credentials, array $payment): array
     {
         $response = $this->http()->asForm()->post($this->url('/gwprocess/v4/api.php'), [
             'store_id' => $credentials['store_id'],
             'store_passwd' => $credentials['store_password'],
             'tran_id' => $payment['transaction_id'],
-            'total_amount' => $this->amount($payment['amount']),
+            'total_amount' => $this->formatAmount($payment['amount']),
             'currency' => $payment['currency'],
             'success_url' => $payment['callback_url'],
             'fail_url' => $payment['callback_url'],
@@ -30,7 +39,7 @@ class SslCommerz extends Driver
             'cus_name' => $payment['name'] ?? 'Customer',
             'cus_email' => $payment['email'] ?? '',
             'cus_phone' => $payment['phone'] ?? '',
-            // The gateway insists on an address.
+            // SSLCommerz requires a customer address.
             'cus_add1' => 'Dhaka',
             'cus_city' => 'Dhaka',
             'cus_state' => 'Dhaka',
@@ -43,31 +52,36 @@ class SslCommerz extends Driver
             'product_profile' => 'general',
         ])->throw();
 
+        $paymentUrl = $response->json('GatewayPageURL');
+
         return [
-            'success' => filled($response->json('GatewayPageURL')),
+            'success' => filled($paymentUrl),
             'message' => $response->json('failedreason'),
-            'url' => $response->json('GatewayPageURL'),
+            'url' => $paymentUrl,
             'response' => $response->json(),
         ];
     }
 
     /**
-     * The callback and the IPN bring a val_id, which is validated with SSLCommerz.
+     * The callback brings a val_id, which is validated with SSLCommerz.
+     *
+     * Note: without a valid val_id, a "failed" or "cancelled" status is taken from the callback
+     * as sent; it isn't signed. Check its verify_sign if a forged "failed" matters to you.
      */
     public function callback(array $credentials, array $payment, array $data): array
     {
-        $validation = filled($data['val_id'] ?? null) ? $this->validation($credentials, $data['val_id']) : null;
+        $valId = $data['val_id'] ?? null;
+        $transaction = filled($valId) ? $this->validateTransaction($credentials, $valId) : [];
 
-        // shortcut: without a valid val_id, failed and cancelled are the callback's own word, which isn't signed; check its verify_sign if a forged "failed" matters.
-        return $this->answer($validation ?? [], $data['status'] ?? null, $data['error'] ?? null);
+        return $this->paymentResult($transaction, $data['status'] ?? null, $data['error'] ?? null);
     }
 
     /**
-     * Asked by the payment's id, so it works for a payment whose callback never arrived.
+     * Looked up by the payment's transaction_id, so it also works when the callback never arrived.
      */
     public function verify(array $credentials, array $payment): array
     {
-        $data = $this->http()->get($this->url('/validator/api/merchantTransIDvalidationAPI.php'), [
+        $response = $this->http()->get($this->url(self::MERCHANT_API), [
             'tran_id' => $payment['transaction_id'],
             'store_id' => $credentials['store_id'],
             'store_passwd' => $credentials['store_password'],
@@ -75,26 +89,31 @@ class SslCommerz extends Driver
             'v' => 1,
         ])->throw()->json() ?? [];
 
-        // One per attempt: the paid one if there is one, else the last.
-        $attempts = collect($data['element'] ?? []);
-        $attempt = $attempts->first(fn ($attempt) => $this->valid($attempt)) ?? $attempts->last() ?? [];
+        // SSLCommerz returns one element per payment attempt. Use the paid attempt if there is one, otherwise the last one.
+        $attempts = collect($response['element'] ?? []);
+        $attempt = $attempts->first(fn (array $attempt) => $this->isValidTransaction($attempt)) ?? $attempts->last() ?? [];
 
-        return ['response' => $data] + $this->answer($attempt, $attempt['status'] ?? null, $attempt['error'] ?? null);
+        $result = $this->paymentResult($attempt, $attempt['status'] ?? null, $attempt['error'] ?? null);
+        $result['response'] = $response;
+
+        return $result;
     }
 
     public function refund(array $credentials, array $refundData): array
     {
-        // The refund goes by the bank's id, which only the validation knows.
-        $bankId = $this->validation($credentials, $refundData['pg_transaction_id'])['bank_tran_id'] ?? null;
+        $valId = $this->requireValue($refundData, 'pg_transaction_id', 'SSLCommerz needs the pg_transaction_id (val_id) of the payment.');
 
-        if (! $bankId) {
-            return ['status' => 'failed', 'message' => 'SSLCommerz does not know this payment.', 'response' => null];
+        // A refund is made by the bank's transaction id, which only the validation API returns.
+        $bankTransactionId = $this->validateTransaction($credentials, $valId)['bank_tran_id'] ?? null;
+
+        if (blank($bankTransactionId)) {
+            return ['status' => PaymentStatus::FAILED, 'message' => 'SSLCommerz does not know this payment.', 'response' => null];
         }
 
-        $data = $this->http()->get($this->url('/validator/api/merchantTransIDvalidationAPI.php'), [
-            'bank_tran_id' => $bankId,
+        $response = $this->http()->get($this->url(self::MERCHANT_API), [
+            'bank_tran_id' => $bankTransactionId,
             'refund_trans_id' => $refundData['refund_id'] ?? null,
-            'refund_amount' => $this->amount($refundData['refund_amount']),
+            'refund_amount' => $this->formatAmount($refundData['refund_amount']),
             'refund_remarks' => $refundData['refund_reason'] ?? 'Refund',
             'store_id' => $credentials['store_id'],
             'store_passwd' => $credentials['store_password'],
@@ -102,23 +121,22 @@ class SslCommerz extends Driver
             'v' => 1,
         ])->throw()->json() ?? [];
 
-        $done = ($data['status'] ?? null) === 'success' && filled($data['refund_ref_id'] ?? null);
+        $isAccepted = ($response['status'] ?? null) === 'success' && filled($response['refund_ref_id'] ?? null);
 
         return [
-            'status' => $done ? 'refunded' : 'failed',
-            'message' => $data['errorReason'] ?? null,
-            'pg_transaction_id' => $data['refund_ref_id'] ?? null,
+            'status' => $isAccepted ? PaymentStatus::REFUNDED : PaymentStatus::FAILED,
+            'message' => $response['errorReason'] ?? null,
+            'pg_transaction_id' => $response['refund_ref_id'] ?? null,
             'amount' => $refundData['refund_amount'],
-            'response' => $data,
+            'response' => $response,
         ];
     }
 
     public function verifyRefund(array $credentials, array $refundData): array
     {
-        $refundId = $refundData['refund_pg_transaction_id']
-            ?? throw new InvalidArgumentException('SSLCommerz needs the refund_pg_transaction_id that refund() answered.');
+        $refundId = $this->requireValue($refundData, 'refund_pg_transaction_id', 'SSLCommerz needs the refund_pg_transaction_id that refund() answered.');
 
-        $data = $this->http()->get($this->url('/validator/api/merchantTransIDvalidationAPI.php'), [
+        $response = $this->http()->get($this->url(self::MERCHANT_API), [
             'refund_ref_id' => $refundId,
             'store_id' => $credentials['store_id'],
             'store_passwd' => $credentials['store_password'],
@@ -126,14 +144,14 @@ class SslCommerz extends Driver
         ])->throw()->json() ?? [];
 
         return [
-            'status' => match ($data['status'] ?? null) {
-                'refunded' => 'refunded',
-                'processing' => 'pending',
-                default => 'failed',
+            'status' => match ($response['status'] ?? null) {
+                'refunded' => PaymentStatus::REFUNDED,
+                'processing' => PaymentStatus::PENDING,
+                default => PaymentStatus::FAILED,
             },
-            'message' => $data['errorReason'] ?? null,
-            'pg_transaction_id' => $data['refund_ref_id'] ?? $refundId,
-            'response' => $data,
+            'message' => $response['errorReason'] ?? null,
+            'pg_transaction_id' => $response['refund_ref_id'] ?? $refundId,
+            'response' => $response,
         ];
     }
 }
