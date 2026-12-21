@@ -90,7 +90,6 @@ You can build one `$payment` array with all the keys and pass it to every call: 
 | ------------------- | -------- | --------------------------------------------------------------- |
 | `transaction_id`    | yes      | The same id `pay()` was given.                                  |
 | `pg_transaction_id` | all but Gpay | The `pg_transaction_id` that `pay()`, `callback()` or `verify()` answered. |
-| `amount`            | yes      | The amount that was paid.                                       |
 | `created_at`        | Gpay, for a payment of an earlier day | When the payment was made. Gpay finds an order by `transaction_id` and this date; today is taken when left out. |
 | `currency`          | no       | `BDT` when left out.                                            |
 | `refund_id`         | yes      | Your unique id for the refund.                                  |

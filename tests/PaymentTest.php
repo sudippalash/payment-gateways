@@ -257,7 +257,7 @@ test('a forged BRAC Bank callback is not paid', function (Closure $forge) {
 
 test('a BRAC Bank payment that is not settled is voided, a settled one refunded', function (string $status, string $path) {
     Http::fake([
-        '*/tss/v2/transactions/CYB1' => Http::response(['applicationInformation' => ['status' => $status, 'reasonCode' => 100]]),
+        '*/tss/v2/transactions/CYB1' => Http::response(['applicationInformation' => ['status' => $status, 'reasonCode' => 100], 'orderInformation' => ['amountDetails' => ['totalAmount' => '500.00']]]),
         '*/pts/v2/payments/CYB1/*' => Http::response(['id' => 'REF1', 'status' => $path === 'voids' ? 'VOIDED' : 'PENDING'], 201),
     ]);
 
@@ -271,7 +271,7 @@ test('a BRAC Bank payment that is not settled is voided, a settled one refunded'
 })->with([['PENDING', 'voids'], ['TRANSMITTED', 'refunds']]);
 
 test('a BRAC Bank payment that is not settled cannot be given back in part', function () {
-    Http::fake(['*/tss/v2/transactions/CYB1' => Http::response(['applicationInformation' => ['status' => 'PENDING']])]);
+    Http::fake(['*/tss/v2/transactions/CYB1' => Http::response(['applicationInformation' => ['status' => 'PENDING'], 'orderInformation' => ['amountDetails' => ['totalAmount' => '500.00']]])]);
 
     expect(Payment::refund('brac', BRAC, ['pg_transaction_id' => 'CYB1', 'refund_amount' => 100] + PAYMENT))->toMatchArray(['success' => false, 'status' => 'failed']);
 

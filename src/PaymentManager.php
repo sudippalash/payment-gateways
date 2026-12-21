@@ -116,7 +116,7 @@ class PaymentManager
      * success is true only for refunded. pg_transaction_id is the gateway's id for the refund.
      * $refundData is the $payment keys plus refund_id, refund_amount (what to give back) and refund_reason.
      *
-     * @param  array{transaction_id: string, pg_transaction_id?: string, amount: float|string, currency?: string, created_at?: mixed, refund_id?: string, refund_amount: float|string, refund_reason?: string}  $refundData
+     * @param  array{transaction_id: string, pg_transaction_id?: string, currency?: string, created_at?: mixed, refund_id?: string, refund_amount: float|string, refund_reason?: string}  $refundData
      * @return array{success: bool, status: 'refunded'|'pending'|'failed', message: string, pg_transaction_id: ?string, amount: mixed, response: ?array}
      *
      * @throws InvalidArgumentException for a gateway that isn't in the config.
