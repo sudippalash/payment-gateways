@@ -12,7 +12,7 @@ namespace Sudip\PaymentGateway\Contracts;
  * PaymentManager turns the exception into a failed (or pending) result.
  * PaymentManager also fills in the result keys a driver leaves out.
  *
- * $credentials: the values of the gateway's "credentials" keys in config/payment-gateway.php.
+ * $credentials: a value for each of the gateway's "fields" in config/payment-gateway.php.
  *
  * $payment: what the app knows about the payment.
  * - transaction_id: the app's unique id for the payment, sent to the gateway.

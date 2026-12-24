@@ -4,6 +4,7 @@ namespace Sudip\PaymentGateway;
 
 use Closure;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Sudip\PaymentGateway\Contracts\PaymentInterface;
@@ -31,11 +32,16 @@ class PaymentManager
     /**
      * Every gateway in config/payment-gateway.php, keyed by gateway key. Useful to build a settings form.
      *
-     * @return array<string, array{name: string, driver: class-string<PaymentInterface>, url: string, sandbox_url: string, credentials: array<string, 'text'|'secret'>}>
+     * The "credentials" values are left out, so the result is safe to show.
+     *
+     * @return array<string, array{name: string, driver: class-string<PaymentInterface>, url: string, sandbox_url: string, fields: array<string, 'text'|'secret'>}>
      */
     public function gateways(): array
     {
-        return config('payment-gateway.gateways');
+        return array_map(
+            fn (array $gateway) => Arr::except($gateway, 'credentials'),
+            config('payment-gateway.gateways'),
+        );
     }
 
     /**
@@ -299,7 +305,7 @@ class PaymentManager
      */
     private function findMissingCredential(string $gateway, array $credentials): ?string
     {
-        foreach (array_keys($this->gatewayConfig($gateway, 'credentials', [])) as $field) {
+        foreach (array_keys($this->gatewayConfig($gateway, 'fields', [])) as $field) {
             if (blank($credentials[$field] ?? null)) {
                 return $field;
             }
@@ -317,7 +323,7 @@ class PaymentManager
     {
         $secrets = [];
 
-        foreach ($this->gatewayConfig($gateway, 'credentials', []) as $field => $type) {
+        foreach ($this->gatewayConfig($gateway, 'fields', []) as $field => $type) {
             $value = $credentials[$field] ?? null;
 
             if ($type === 'secret' && is_scalar($value) && (string) $value !== '') {

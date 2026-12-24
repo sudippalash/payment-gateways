@@ -2,7 +2,7 @@
 
 Take, verify and refund payments in Laravel through Bangladeshi payment gateways.
 
-The package only talks to the gateways. You store the credentials and the payments wherever you like (database, `.env`, ...) and pass them in, so each client of your app can use a different gateway without code changes. The package has no tables, routes or views.
+The package only talks to the gateways. You store the credentials (in the config or your database) and the payments wherever you like, and pass them in, so each client of your app can use a different gateway without code changes. The package has no tables, routes or views.
 
 **The request and the response are the same for every gateway.** Only the gateway key and the credentials change.
 
@@ -31,11 +31,35 @@ The service provider and the `Payment` facade are registered automatically. The 
 PAYMENT_GATEWAY_SANDBOX=true
 ```
 
-To change the timeout or a gateway's URL, publish the config:
+To add your credentials, or to change the timeout or a gateway's URL, publish the config:
 
 ```bash
 php artisan vendor:publish --tag=payment-gateway-config
 ```
+
+Each gateway in the config has two lists:
+
+```php
+'sslcommerz' => [
+    // ...
+    'fields' => [           // the keys the gateway needs: "text" or "secret"
+        'store_id' => 'text',
+        'store_password' => 'secret',
+    ],
+    'credentials' => [      // your values for those keys
+        'store_id' => 'your-store-id',
+        'store_password' => 'your-store-password',
+    ],
+],
+```
+
+Pass the values to every call:
+
+```php
+$credentials = config("payment-gateway.gateways.{$gateway}.credentials");
+```
+
+The package never reads `credentials` itself. You can leave them empty and load the credentials from your database instead, so each client of your app can use its own gateway account.
 
 ## The six methods
 
@@ -307,16 +331,16 @@ How each gateway works behind the shared methods:
 
 ## Building a settings form
 
-`Payment::gateways()` returns every gateway with its name and the credential keys it needs:
+`Payment::gateways()` returns every gateway with its name and the credential keys it needs (`fields`). Your `credentials` values are left out, so it's safe to show:
 
 ```php
 foreach (Payment::gateways() as $key => $gateway) {
     $gateway['name'];   // "SSLCommerz"
-    $gateway['credentials']; // ['store_id' => 'text', 'store_password' => 'secret']
+    $gateway['fields']; // ['store_id' => 'text', 'store_password' => 'secret']
 }
 ```
 
-Store `secret` credentials encrypted (e.g. with an `encrypted:array` cast) and never send them back to the browser.
+Store `secret` values encrypted (e.g. with an `encrypted:array` cast) and never send them back to the browser.
 
 ## Adding a gateway
 
@@ -325,7 +349,7 @@ Store `secret` credentials encrypted (e.g. with an `encrypted:array` cast) and n
    - a trait for talking to the gateway (signing, tokens, requests).
 
    `Driver` has defaults for a gateway whose callback and IPN only need a status check, and for a gateway without refunds.
-2. Add an entry to the `gateways` array in the config with its `name`, `driver` (your class), `url`, `sandbox_url` and `credentials`.
+2. Add an entry to the `gateways` array in the config with its `name`, `driver` (your class), `url`, `sandbox_url`, `fields` and `credentials`.
 
 In your own app, do both in the published config. To add the gateway to the package, send a pull request with a test.
 

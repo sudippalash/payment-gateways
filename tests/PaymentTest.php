@@ -45,11 +45,12 @@ function formFields(string $html): array
     return array_map('html_entity_decode', array_combine($matches[1], $matches[2]));
 }
 
-test('every gateway has a driver, a name, credentials and both addresses', function () {
+test('every gateway has a driver, a name, fields and both addresses', function () {
     foreach (Payment::gateways() as $gateway => $settings) {
         expect(Payment::driver($gateway))->toBeInstanceOf(PaymentInterface::class)
             ->and($settings['name'])->toBeString()
-            ->and($settings['credentials'])->not->toBeEmpty()
+            ->and($settings['fields'])->not->toBeEmpty()
+            ->and($settings)->not->toHaveKey('credentials')
             ->and($settings['url'])->toStartWith('https://')
             ->and($settings['sandbox_url'])->toStartWith('http');
     }
