@@ -9,8 +9,8 @@ use Sudip\PaymentGateway\PaymentStatus;
 /**
  * Gpay.
  *
- * Gpay finds an order by its number and its date, so pass the payment's
- * created_at to every call (today is used without one). A refund is found the
+ * Gpay finds a payment by its transaction_id and its date, so pass the payment's
+ * created_at to pay(), callback(), ipn(), verify() and refund() (today is used without one). A refund is found the
  * same way, by its refund_id and its date.
  *
  * Only one refund per payment, and it needs a refund_id.

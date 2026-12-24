@@ -20,7 +20,7 @@ use Sudip\PaymentGateway\Drivers\SslCommerz\SslCommerz;
 | - name: the display name.
 | - driver: the class that talks to the gateway (implements PaymentInterface).
 | - url / sandbox_url: the gateway's live and test base URL.
-| - fields: the credentials the gateway needs, each "text" or "secret". Use
+| - credentials: the credential keys the gateway needs, each "text" or "secret". Use
 |   them to build a settings form. Store secret values encrypted.
 |
 */
@@ -38,7 +38,7 @@ return [
             'driver' => SslCommerz::class,
             'url' => 'https://securepay.sslcommerz.com',
             'sandbox_url' => 'https://sandbox.sslcommerz.com',
-            'fields' => [
+            'credentials' => [
                 'store_id' => 'text',
                 'store_password' => 'secret',
             ],
@@ -49,7 +49,7 @@ return [
             'driver' => Bkash::class,
             'url' => 'https://tokenized.pay.bka.sh/v1.2.0-beta/tokenized/checkout',
             'sandbox_url' => 'https://tokenized.sandbox.bka.sh/v1.2.0-beta/tokenized/checkout',
-            'fields' => [
+            'credentials' => [
                 'app_key' => 'text',
                 'app_secret' => 'secret',
                 'username' => 'text',
@@ -66,7 +66,7 @@ return [
             'sandbox_url' => 'https://testsecureacceptance.cybersource.com',
             'api_url' => 'https://api.cybersource.com',
             'sandbox_api_url' => 'https://apitest.cybersource.com',
-            'fields' => [
+            'credentials' => [
                 'merchant_id' => 'text',
                 'profile_id' => 'text',
                 'access_key' => 'text',
@@ -81,7 +81,7 @@ return [
             'driver' => CityTouch::class,
             'url' => 'https://citytouch.com.bd/merchant-gateway',
             'sandbox_url' => 'https://k2.citybankplc.com/merchant-gateway',
-            'fields' => [
+            'credentials' => [
                 'loginname' => 'text',
                 'login_password' => 'secret',
             ],
@@ -92,7 +92,7 @@ return [
             'driver' => Gpay::class,
             'url' => 'https://pg.shamadhan.com.bd',
             'sandbox_url' => 'http://161.248.247.249:8084',
-            'fields' => [
+            'credentials' => [
                 'app_id' => 'text',
                 'app_key' => 'secret',
                 'merchant_id' => 'text',
@@ -105,7 +105,7 @@ return [
             'driver' => MtbQr::class,
             'url' => 'https://services.mutualtrustbank.com/merchantservice',
             'sandbox_url' => 'https://uat.mutualtrustbank.com/RetailFinance',
-            'fields' => [
+            'credentials' => [
                 'api_key' => 'secret',
                 'userid' => 'text',
                 'password' => 'secret',

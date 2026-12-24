@@ -12,7 +12,7 @@ namespace Sudip\PaymentGateway\Contracts;
  * PaymentManager turns the exception into a failed (or pending) result.
  * PaymentManager also fills in the result keys a driver leaves out.
  *
- * $credentials: the gateway's fields from config/payment-gateway.php.
+ * $credentials: the values of the gateway's "credentials" keys in config/payment-gateway.php.
  *
  * $payment: what the app knows about the payment.
  * - transaction_id: the app's unique id for the payment, sent to the gateway.
@@ -57,7 +57,8 @@ interface PaymentInterface
     /**
      * Refund a payment, fully or partly.
      *
-     * $refundData is the $payment array plus:
+     * $refundData:
+     * - transaction_id, pg_transaction_id, created_at, currency: of the payment, as in $payment.
      * - refund_id: the app's unique id for the refund.
      * - refund_amount: the amount to refund.
      * - refund_reason: why the payment is refunded. Optional.

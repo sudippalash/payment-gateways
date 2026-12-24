@@ -54,7 +54,7 @@ Payment::verifyRefund($gateway, $credentials, $refundData);  // ask the gateway 
 
 Every method takes `$gateway` (a key from the table above) and `$credentials` (that gateway's credentials, e.g. `['store_id' => '...', 'store_password' => '...']`). The other parameters are listed below and are the same for every gateway.
 
-You can build one `$payment` array with all the keys and pass it to every method: each method ignores the keys it doesn't use.
+Each method needs different keys. Pass only the keys listed for that method; "Required" says which gateways need a key.
 
 ### `pay($gateway, $credentials, $payment)`
 
@@ -75,7 +75,8 @@ You can build one `$payment` array with all the keys and pass it to every method
 | `$payment` key      | Required | Value                                                           |
 | ------------------- | -------- | --------------------------------------------------------------- |
 | `transaction_id`    | yes      | The same id you gave `pay()`.                                   |
-| `pg_transaction_id` | no       | The `pg_transaction_id` that `pay()` returned, if any.          |
+| `pg_transaction_id` | bKash, MTB QR | The `pg_transaction_id` that `pay()` returned.             |
+| `created_at`        | Gpay, for a payment made on an earlier day | When the payment was made. Gpay checks the status by `transaction_id` and this date. Defaults to today. |
 
 ### `verify($gateway, $credentials, $payment)`
 
@@ -83,17 +84,17 @@ You can build one `$payment` array with all the keys and pass it to every method
 | ------------------- | -------- | --------------------------------------------------------------- |
 | `transaction_id`    | yes      | The same id you gave `pay()`.                                   |
 | `pg_transaction_id` | bKash, BRAC Bank, CityTouch, MTB QR | The `pg_transaction_id` that `pay()` or `callback()` returned. These gateways can only look up a payment by their own id. |
-| `created_at`        | Gpay, for a payment made on an earlier day | When the payment was made. Gpay finds an order by `transaction_id` and this date. Defaults to today. |
+| `created_at`        | Gpay, for a payment made on an earlier day | When the payment was made. Gpay finds the payment by `transaction_id` and this date. Defaults to today. |
 
 ### `refund($gateway, $credentials, $refundData)`
 
-`$refundData` is your `$payment` array plus the refund keys, e.g. `$payment + ['refund_id' => 'RF-1', 'refund_amount' => 100]`.
+`$refundData` holds a few keys of the payment, plus the refund's own keys.
 
 | `$refundData` key   | Required | Value                                                           |
 | ------------------- | -------- | --------------------------------------------------------------- |
 | `transaction_id`    | yes      | The same id you gave `pay()`.                                   |
 | `pg_transaction_id` | all except Gpay | The `pg_transaction_id` that `pay()`, `callback()` or `verify()` returned. |
-| `created_at`        | Gpay, for a payment made on an earlier day | When the payment was made. Gpay finds an order by `transaction_id` and this date. Defaults to today. |
+| `created_at`        | Gpay, for a payment made on an earlier day | When the payment was made. Gpay finds the payment by `transaction_id` and this date. Defaults to today. |
 | `currency`          | no       | Defaults to `BDT`.                                              |
 | `refund_id`         | yes      | Your unique id for the refund.                                  |
 | `refund_amount`     | yes      | The amount to refund.                                           |
@@ -101,7 +102,7 @@ You can build one `$payment` array with all the keys and pass it to every method
 
 ### `verifyRefund($gateway, $credentials, $refundData)`
 
-Pass the same `$refundData` you gave `refund()`, plus the `pg_transaction_id` that `refund()` returned, as `refund_pg_transaction_id`.
+`refund_pg_transaction_id` is the `pg_transaction_id` that `refund()` returned: store it with the refund.
 
 | `$refundData` key          | Required | Value                                                    |
 | -------------------------- | -------- | -------------------------------------------------------- |
@@ -167,114 +168,115 @@ The status values are also available as constants: `PaymentStatus::PAID`, `PENDI
 
 ## Usage
 
-The routes below belong to your app. They must accept `GET` and `POST` and be excluded from CSRF verification. Put your own id in the URL: every gateway identifies the payment differently when it comes back, but your route already knows which payment it is.
+For a complete, ready-to-copy routes file and controller, see the [examples](examples) folder. The snippets below show the main steps.
+
+The routes below belong to your app. They must accept `GET` and `POST`:
 
 ```php
-Route::any('payment/callback/{order}', [PaymentController::class, 'callback'])->name('payment.callback');
-Route::any('payment/ipn/{order}', [PaymentController::class, 'ipn'])->name('payment.ipn');
+Route::any('payment/callback', [PaymentController::class, 'callback'])->name('payment.callback');
+Route::any('payment/ipn', [PaymentController::class, 'ipn'])->name('payment.ipn');
 ```
 
-Build the same `$payment` array for every call:
+The gateways post to them without your CSRF token, so skip CSRF for them in `bootstrap/app.php`:
 
 ```php
-private function payment(Order $order): array
-{
-    return [
-        'transaction_id' => $order->number,
-        'amount' => $order->amount,
-        'created_at' => $order->created_at,
-        'pg_transaction_id' => $order->pg_transaction_id,
-        'callback_url' => route('payment.callback', $order),
-        'ipn_url' => route('payment.ipn', $order),
-        'name' => $order->name,
-        'email' => $order->email,
-        'phone' => $order->phone,
-    ];
-}
+->withMiddleware(function (Middleware $middleware): void {
+    $middleware->validateCsrfTokens(except: ['payment/callback', 'payment/ipn']);
+})
 ```
+
+Find your transaction from the data the gateway sends: `tran_id` (SSLCommerz), `req_transaction_uuid` (BRAC Bank), `merchanRefNo` (CityTouch) and `orderNo` (Gpay) hold your `transaction_id`. bKash sends only `paymentID`: the `pg_transaction_id` that `pay()` returned. MTB QR has no callback. See `findTransactionByGatewayData()` in the [example controller](examples/app/Http/Controllers/PaymentController.php).
+
+In the snippets, `$transaction` is your saved payment (from your database, a JSON file, ...) and `$credentials` the gateway's credentials. Each call gets only the keys it needs.
 
 ### 1. Start a payment
 
 ```php
-$result = Payment::pay($order->gateway, $credentials, $this->payment($order));
+$payment = [
+    'transaction_id' => $transaction['transaction_id'],
+    'amount' => $transaction['amount'],
+    'callback_url' => route('payment.callback'),
+    'ipn_url' => route('payment.ipn'),
+    'created_at' => $transaction['created_at'],
+    'name' => $transaction['name'],
+    'email' => $transaction['email'],
+    'phone' => $transaction['phone'],
+];
+
+$result = Payment::pay($transaction['gateway'], $credentials, $payment);
 
 if (! $result['success']) {
     return back()->withErrors($result['message']);
 }
 
-$order->update(['pg_transaction_id' => $result['pg_transaction_id']]);
+// Save $result['pg_transaction_id'] with the transaction.
 
 return match (true) {
     isset($result['url']) => redirect()->away($result['url']),
     isset($result['html']) => response($result['html']),
-    default => view('payment.qr', ['text' => $result['qr']]),
+    default => view('payment.qr', ['qr' => $result['qr']]),
 };
 ```
 
 ### 2. Callback: the gateway sends the customer back
 
 ```php
-public function callback(Request $request, Order $order)
-{
-    $result = Payment::callback($order->gateway, $credentials, $this->payment($order), $request->all());
+$payment = [
+    'transaction_id' => $transaction['transaction_id'],
+    'pg_transaction_id' => $transaction['pg_transaction_id'], // bKash, MTB QR
+    'created_at' => $transaction['created_at'], // Gpay
+];
 
-    $this->savePaymentResult($order, $result);
+$result = Payment::callback($transaction['gateway'], $credentials, $payment, $request->all());
 
-    return redirect()->route('orders.show', $order);
-}
+// Save $result['status'] and $result['pg_transaction_id'] with the transaction.
 ```
 
 ### 3. IPN: the gateway notifies your server
 
-Pass `ipn_url` to `pay()`. The gateways that support it (SSLCommerz, BRAC Bank, Gpay) call it server to server, even when the customer never comes back.
+Pass `ipn_url` to `pay()`. The gateways that support it (SSLCommerz, BRAC Bank, Gpay) call it server to server, even when the customer never comes back. `ipn()` takes the same keys as `callback()`:
 
 ```php
-public function ipn(Request $request, Order $order)
-{
-    $result = Payment::ipn($order->gateway, $credentials, $this->payment($order), $request->all());
+$payment = [
+    'transaction_id' => $transaction['transaction_id'],
+    'pg_transaction_id' => $transaction['pg_transaction_id'],
+    'created_at' => $transaction['created_at'],
+];
 
-    $this->savePaymentResult($order, $result);
+$result = Payment::ipn($transaction['gateway'], $credentials, $payment, $request->all());
 
-    return response()->json(['status' => $result['status']]);
-}
+return response()->json(['status' => $result['status']]);
 ```
 
-The callback and the IPN can both arrive, in any order, so make sure a paid order is only handled once:
-
-```php
-use Sudip\PaymentGateway\PaymentStatus;
-
-private function savePaymentResult(Order $order, array $result): void
-{
-    if ($order->status === PaymentStatus::PAID) {
-        return;
-    }
-
-    $order->update([
-        'status' => $result['status'],
-        'pg_transaction_id' => $result['pg_transaction_id'] ?? $order->pg_transaction_id,
-    ]);
-}
-```
+The callback and the IPN can both arrive, in any order. Once a transaction is `paid` (`PaymentStatus::PAID`), don't change it again, and compare `$result['amount']` with your own amount before you mark it paid.
 
 ### 4. Verify: check a payment's status
 
 When a payment is still pending in your app (the callback never arrived, or the customer closed the browser), ask the gateway for its status, e.g. from a scheduled command or a "check status" button:
 
 ```php
-$result = Payment::verify($order->gateway, $credentials, $this->payment($order));
+$payment = [
+    'transaction_id' => $transaction['transaction_id'], // SSLCommerz, Gpay
+    'pg_transaction_id' => $transaction['pg_transaction_id'], // bKash, BRAC Bank, CityTouch, MTB QR
+    'created_at' => $transaction['created_at'], // Gpay
+];
 
-$this->savePaymentResult($order, $result);
+$result = Payment::verify($transaction['gateway'], $credentials, $payment);
 ```
 
 ### 5. Refund
 
 ```php
-$result = Payment::refund($order->gateway, $credentials, $this->payment($order) + [
-    'refund_id' => $refund->number,
+$refundData = [
+    'transaction_id' => $transaction['transaction_id'],
+    'pg_transaction_id' => $transaction['pg_transaction_id'], // every gateway except Gpay
+    'created_at' => $transaction['created_at'], // Gpay
+    'refund_id' => 'RF-1001',
     'refund_amount' => 100,
-    'refund_reason' => 'Order cancelled',
-]);
+    'refund_reason' => 'Out of stock',
+];
+
+$result = Payment::refund($transaction['gateway'], $credentials, $refundData);
 ```
 
 The package doesn't keep track of earlier refunds: check the refundable amount yourself.
@@ -282,11 +284,14 @@ The package doesn't keep track of earlier refunds: check the refundable amount y
 Store the `pg_transaction_id` from the result with the refund. When `refund()` returns `pending`, check the refund again later, e.g. from a scheduled command:
 
 ```php
-$result = Payment::verifyRefund($order->gateway, $credentials, $this->payment($order) + [
-    'refund_id' => $refund->number,
-    'refund_pg_transaction_id' => $refund->pg_transaction_id,
-    'refund_created_at' => $refund->created_at,
-]);
+$refundData = [
+    'pg_transaction_id' => $transaction['pg_transaction_id'], // bKash
+    'refund_id' => $refund['refund_id'], // Gpay
+    'refund_pg_transaction_id' => $refund['pg_transaction_id'], // SSLCommerz, BRAC Bank
+    'refund_created_at' => $refund['created_at'], // Gpay
+];
+
+$result = Payment::verifyRefund($transaction['gateway'], $credentials, $refundData);
 ```
 
 ## Gateway notes
@@ -302,16 +307,16 @@ How each gateway works behind the shared methods:
 
 ## Building a settings form
 
-`Payment::gateways()` returns every gateway with its name and credential fields:
+`Payment::gateways()` returns every gateway with its name and the credential keys it needs:
 
 ```php
 foreach (Payment::gateways() as $key => $gateway) {
     $gateway['name'];   // "SSLCommerz"
-    $gateway['fields']; // ['store_id' => 'text', 'store_password' => 'secret']
+    $gateway['credentials']; // ['store_id' => 'text', 'store_password' => 'secret']
 }
 ```
 
-Store `secret` fields encrypted (e.g. with an `encrypted:array` cast) and never send them back to the browser.
+Store `secret` credentials encrypted (e.g. with an `encrypted:array` cast) and never send them back to the browser.
 
 ## Adding a gateway
 
@@ -320,7 +325,7 @@ Store `secret` fields encrypted (e.g. with an `encrypted:array` cast) and never 
    - a trait for talking to the gateway (signing, tokens, requests).
 
    `Driver` has defaults for a gateway whose callback and IPN only need a status check, and for a gateway without refunds.
-2. Add an entry to the `gateways` array in the config with its `name`, `driver` (your class), `url`, `sandbox_url` and `fields`.
+2. Add an entry to the `gateways` array in the config with its `name`, `driver` (your class), `url`, `sandbox_url` and `credentials`.
 
 In your own app, do both in the published config. To add the gateway to the package, send a pull request with a test.
 

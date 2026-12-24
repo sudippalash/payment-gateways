@@ -31,7 +31,7 @@ class PaymentManager
     /**
      * Every gateway in config/payment-gateway.php, keyed by gateway key. Useful to build a settings form.
      *
-     * @return array<string, array{name: string, driver: class-string<PaymentInterface>, url: string, sandbox_url: string, fields: array<string, 'text'|'secret'>}>
+     * @return array<string, array{name: string, driver: class-string<PaymentInterface>, url: string, sandbox_url: string, credentials: array<string, 'text'|'secret'>}>
      */
     public function gateways(): array
     {
@@ -124,7 +124,8 @@ class PaymentManager
     /**
      * Refund a payment, fully or partly.
      *
-     * $refundData is the $payment array plus refund_id, refund_amount and refund_reason.
+     * $refundData: transaction_id, pg_transaction_id, created_at and currency of the payment,
+     * plus refund_id, refund_amount and refund_reason.
      * pg_transaction_id in the result is the gateway's id for the refund: store it for verifyRefund().
      *
      * @param  array{transaction_id: string, pg_transaction_id?: string, currency?: string, created_at?: mixed, refund_id?: string, refund_amount: float|string, refund_reason?: string}  $refundData
@@ -298,7 +299,7 @@ class PaymentManager
      */
     private function findMissingCredential(string $gateway, array $credentials): ?string
     {
-        foreach (array_keys($this->gatewayConfig($gateway, 'fields', [])) as $field) {
+        foreach (array_keys($this->gatewayConfig($gateway, 'credentials', [])) as $field) {
             if (blank($credentials[$field] ?? null)) {
                 return $field;
             }
@@ -316,7 +317,7 @@ class PaymentManager
     {
         $secrets = [];
 
-        foreach ($this->gatewayConfig($gateway, 'fields', []) as $field => $type) {
+        foreach ($this->gatewayConfig($gateway, 'credentials', []) as $field => $type) {
             $value = $credentials[$field] ?? null;
 
             if ($type === 'secret' && is_scalar($value) && (string) $value !== '') {
