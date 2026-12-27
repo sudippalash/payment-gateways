@@ -12,22 +12,27 @@ use Sudip\PaymentGateway\Drivers\SslCommerz\SslCommerz;
 | Payment Gateways
 |--------------------------------------------------------------------------
 |
-| The credentials are not kept here: the app passes them to Payment::pay(),
-| callback(), verify() and refund(), so they can live wherever the app keeps
-| them (database, .env, ...).
+| Each gateway has:
+| - name: the display name.
+| - driver: the class that talks to the gateway (implements PaymentInterface).
+| - url / sandbox_url: the gateway's live and test base URL.
+| - fields: the credential keys the gateway needs, each "text" or "secret".
+|   Use them to build a settings form.
+| - credentials: your values for those keys. Fill them in the published
+|   config and pass them to every call (Payment::pay(), verify(), refund(), ...):
+|   config("payment-gateway.gateways.{$gateway}.credentials").
 |
-| driver: the class that talks to the gateway (implements PaymentInterface).
-| url / sandbox_url: the gateway's live and test address.
-| fields: the credentials the gateway needs, "text" or "secret". An app can
-| use them to build its settings form; secrets should be stored encrypted.
+| The package never reads "credentials" itself: you can also leave them empty
+| and pass credentials from anywhere else, e.g. your database (encrypted),
+| so each client of your app can use its own gateway account.
 |
 */
 
 return [
-    // true sends everything to the gateways' test addresses (sandbox_url).
+    // When true, every request goes to the gateways' test URLs (sandbox_url).
     'sandbox' => env('PAYMENT_GATEWAY_SANDBOX', false),
 
-    // Seconds to wait for a gateway to answer.
+    // How many seconds to wait for a gateway's response.
     'timeout' => 30,
 
     'gateways' => [
@@ -39,6 +44,10 @@ return [
             'fields' => [
                 'store_id' => 'text',
                 'store_password' => 'secret',
+            ],
+            'credentials' => [
+                'store_id' => '',
+                'store_password' => '',
             ],
         ],
 
@@ -53,9 +62,16 @@ return [
                 'username' => 'text',
                 'password' => 'secret',
             ],
+            'credentials' => [
+                'app_key' => '',
+                'app_secret' => '',
+                'username' => '',
+                'password' => '',
+            ],
         ],
 
-        // BRAC Bank cards, through CyberSource: Secure Acceptance to pay, the REST API to check and refund.
+        // BRAC Bank card payments through CyberSource: Secure Acceptance for paying,
+        // the REST API (api_url) for checking and refunding payments.
         'brac' => [
             'name' => 'BRAC Bank',
             'driver' => Brac::class,
@@ -66,11 +82,18 @@ return [
             'fields' => [
                 'merchant_id' => 'text',
                 'profile_id' => 'text',
-                // Not a secret: it is part of the form the customer's browser posts.
                 'access_key' => 'text',
                 'secret_key' => 'secret',
                 'key_id' => 'text',
                 'shared_secret' => 'secret',
+            ],
+            'credentials' => [
+                'merchant_id' => '',
+                'profile_id' => '',
+                'access_key' => '',
+                'secret_key' => '',
+                'key_id' => '',
+                'shared_secret' => '',
             ],
         ],
 
@@ -82,6 +105,10 @@ return [
             'fields' => [
                 'loginname' => 'text',
                 'login_password' => 'secret',
+            ],
+            'credentials' => [
+                'loginname' => '',
+                'login_password' => '',
             ],
         ],
 
@@ -96,6 +123,12 @@ return [
                 'merchant_id' => 'text',
                 'counter_no' => 'text',
             ],
+            'credentials' => [
+                'app_id' => '',
+                'app_key' => '',
+                'merchant_id' => '',
+                'counter_no' => '',
+            ],
         ],
 
         'mtbqr' => [
@@ -108,6 +141,12 @@ return [
                 'userid' => 'text',
                 'password' => 'secret',
                 'mid' => 'text',
+            ],
+            'credentials' => [
+                'api_key' => '',
+                'userid' => '',
+                'password' => '',
+                'mid' => '',
             ],
         ],
     ],

@@ -2,12 +2,14 @@
 
 namespace Sudip\PaymentGateway\Drivers\SslCommerz;
 
+use Sudip\PaymentGateway\PaymentStatus;
+
 trait SslCommerzTrait
 {
     /**
-     * What SSLCommerz knows about a val_id.
+     * Ask SSLCommerz what it knows about a val_id.
      */
-    protected function validation(array $credentials, string $valId): array
+    protected function validateTransaction(array $credentials, string $valId): array
     {
         return $this->http()->get($this->url('/validator/api/validationserverAPI.php'), [
             'val_id' => $valId,
@@ -18,33 +20,35 @@ trait SslCommerzTrait
         ])->throw()->json() ?? [];
     }
 
-    protected function valid(array $transaction): bool
+    protected function isValidTransaction(array $transaction): bool
     {
         return in_array($transaction['status'] ?? null, ['VALID', 'VALIDATED'], true);
     }
 
     /**
-     * The answer for a transaction SSLCommerz described; when it isn't a paid one, $status says what it is instead.
+     * The result of callback() and verify() for an SSLCommerz transaction.
+     *
+     * @param  ?string  $fallbackStatus  The SSLCommerz status to use when the transaction isn't a valid payment.
      */
-    protected function answer(array $transaction, ?string $status, ?string $message): array
+    protected function paymentResult(array $transaction, ?string $fallbackStatus, ?string $message): array
     {
-        if ($this->valid($transaction)) {
+        if ($this->isValidTransaction($transaction)) {
             return [
-                'status' => 'paid',
+                'status' => PaymentStatus::PAID,
                 'message' => null,
                 'transaction_id' => $transaction['tran_id'] ?? null,
                 'pg_transaction_id' => $transaction['val_id'] ?? null,
-                // "amount" is in BDT; currency_amount is in the currency that was asked.
+                // "amount" is in BDT; "currency_amount" is in the currency of the payment.
                 'amount' => $transaction['currency_amount'] ?? $transaction['amount'] ?? null,
                 'response' => $transaction,
             ];
         }
 
         return [
-            'status' => match ($status) {
-                'FAILED' => 'failed',
-                'CANCELLED' => 'cancelled',
-                default => 'pending',
+            'status' => match ($fallbackStatus) {
+                'FAILED' => PaymentStatus::FAILED,
+                'CANCELLED' => PaymentStatus::CANCELLED,
+                default => PaymentStatus::PENDING,
             },
             'message' => $message,
             'response' => $transaction ?: null,

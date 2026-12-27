@@ -6,60 +6,112 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
 use RuntimeException;
+use Sudip\PaymentGateway\PaymentStatus;
 
 trait BkashTrait
 {
     /**
-     * The stored id comes first: the callback's could be another payment's.
+     * bKash tokens are valid for one hour and token requests are rate limited,
+     * so a token is cached for 55 minutes.
      */
-    protected function paymentId(array $payment, array $data = []): string
+    private const TOKEN_CACHE_SECONDS = 55 * 60;
+
+    /**
+     * The bKash paymentID of the payment. The stored id comes first, because
+     * the id in the callback data could belong to another payment.
+     *
+     * @throws InvalidArgumentException when there is no paymentID.
+     */
+    protected function getPaymentId(array $payment, array $callbackData = []): string
     {
-        return $payment['pg_transaction_id'] ?? $data['paymentID']
-            ?? throw new InvalidArgumentException('bKash needs the pg_transaction_id that pay() answered.');
+        $paymentId = $payment['pg_transaction_id'] ?? $callbackData['paymentID'] ?? null;
+
+        if (blank($paymentId)) {
+            throw new InvalidArgumentException('bKash needs the pg_transaction_id that pay() answered.');
+        }
+
+        return $paymentId;
     }
 
-    protected function completed(?array $data): bool
+    protected function isCompleted(?array $response): bool
     {
-        return ($data['transactionStatus'] ?? null) === 'Completed' && filled($data['trxID'] ?? null);
+        return ($response['transactionStatus'] ?? null) === 'Completed'
+            && filled($response['trxID'] ?? null);
     }
 
-    protected function status(PendingRequest $http, string $paymentId): array
+    protected function fetchPaymentStatus(PendingRequest $request, string $paymentId): array
     {
-        return $http->post($this->url('/payment/status'), ['paymentID' => $paymentId])->throw()->json() ?? [];
+        return $request->post($this->url('/payment/status'), ['paymentID' => $paymentId])->throw()->json() ?? [];
     }
 
     /**
-     * The answer for what bKash said about a payment.
+     * The result of callback() and verify() for a bKash payment response.
      */
-    protected function answer(string $paymentId, array $data): array
+    protected function paymentResult(string $paymentId, array $response): array
     {
         return [
-            'status' => $this->completed($data) ? 'paid' : 'pending',
-            'message' => $data['statusMessage'] ?? null,
-            'transaction_id' => $data['merchantInvoiceNumber'] ?? null,
+            'status' => $this->isCompleted($response) ? PaymentStatus::PAID : PaymentStatus::PENDING,
+            'message' => $response['statusMessage'] ?? null,
+            'transaction_id' => $response['merchantInvoiceNumber'] ?? null,
             'pg_transaction_id' => $paymentId,
-            'amount' => $data['amount'] ?? null,
-            'response' => $data,
+            'amount' => $response['amount'] ?? null,
+            'response' => $response,
         ];
     }
 
     /**
-     * A request with the token of these credentials. bKash tokens live an hour and grants are rate limited, so it is cached.
+     * The result of refund() and verifyRefund() for a bKash refund response.
      */
-    protected function authorised(array $credentials): PendingRequest
+    protected function refundResult(array $response, mixed $requestedAmount = null): array
     {
-        $key = 'payment-gateway.bkash.'.sha1($this->url().$credentials['app_key'].$credentials['username']);
+        $refunded = ($response['transactionStatus'] ?? null) === 'Completed'
+            && filled($response['refundTrxID'] ?? null);
 
-        $token = Cache::remember($key, 3300, function () use ($credentials) {
-            $response = $this->http()
-                ->withHeaders(['username' => $credentials['username'], 'password' => $credentials['password']])
-                ->post($this->url('/token/grant'), ['app_key' => $credentials['app_key'], 'app_secret' => $credentials['app_secret']])
-                ->throw();
+        return [
+            'status' => $refunded ? PaymentStatus::REFUNDED : PaymentStatus::FAILED,
+            'message' => $response['statusMessage'] ?? $response['errorMessage'] ?? null,
+            'pg_transaction_id' => $response['refundTrxID'] ?? null,
+            'amount' => $response['amount'] ?? $requestedAmount,
+            'response' => $response,
+        ];
+    }
 
-            return $response->json('id_token')
-                ?? throw new RuntimeException('bKash gave no token: '.$response->json('statusMessage'));
+    /**
+     * A request with a bKash token for these credentials.
+     */
+    protected function authorizedRequest(array $credentials): PendingRequest
+    {
+        $cacheKey = 'payment-gateway.bkash.'.sha1($this->url().$credentials['app_key'].$credentials['username']);
+
+        $token = Cache::remember($cacheKey, self::TOKEN_CACHE_SECONDS, function () use ($credentials) {
+            return $this->requestToken($credentials);
         });
 
-        return $this->http()->withHeaders(['Authorization' => $token, 'X-APP-Key' => $credentials['app_key']]);
+        return $this->http()->withHeaders([
+            'Authorization' => $token,
+            'X-APP-Key' => $credentials['app_key'],
+        ]);
+    }
+
+    /**
+     * @throws RuntimeException when bKash gives no token.
+     */
+    protected function requestToken(array $credentials): string
+    {
+        $response = $this->http()
+            ->withHeaders(['username' => $credentials['username'], 'password' => $credentials['password']])
+            ->post($this->url('/token/grant'), [
+                'app_key' => $credentials['app_key'],
+                'app_secret' => $credentials['app_secret'],
+            ])
+            ->throw();
+
+        $token = $response->json('id_token');
+
+        if (blank($token)) {
+            throw new RuntimeException('bKash gave no token: '.$response->json('statusMessage'));
+        }
+
+        return $token;
     }
 }
